@@ -71,9 +71,10 @@ const HOP_IMPULSE = 5.2;
 const GRAVITY = 42;
 const RAMP_GRAVITY = 28;
 
-// Authentic MK8D Mini-Turbo unit thresholds (at 60Hz: 5 units/frame inward, 2 units/frame wide/neutral)
-const DRIFT_THRESHOLDS = [210, 480, 840] as const;
-const MINI_TURBO_DURATION = [0.65, 1.55, 2.50] as const;
+// Lowered responsive Mini-Turbo thresholds (even a tiny drift gives a proportional boost!)
+const MIN_MICRO_DRIFT_CHARGE = 25; // ~0.12s minimum for a small proportional boost
+const DRIFT_THRESHOLDS = [75, 240, 480] as const; // Blu (~0.25s), Arancio (~0.8s), Viola (~1.6s)
+const MINI_TURBO_DURATION = [0.65, 1.35, 2.20] as const;
 const MINI_TURBO_MULT = [1.24, 1.32, 1.40] as const;
 
 export class KartPhysics {
@@ -353,22 +354,34 @@ export class KartPhysics {
     const manMult = 0.92 + (s.stats.man - 1) * 0.05;
 
     if (s.driftDir !== 0) {
-      // MK8D drift steering: full counter-steer widens almost straight (0.22x), full inward carves tight (1.78x)
-      const inward = input.steer * s.driftDir; // -1 counter-steer .. +1 full inward
-      const turnMult = 1.0 + 0.78 * inward;
+      // Wide, controllable cornering arc:
+      // inward = -1 (sottosterzo: widens almost straight + gentle outward drift)
+      // inward =  0 (neutral: smooth medium curve)
+      // inward = +1 (sovrasterzo: rear swings out and bites tightly into the apex)
+      const inward = input.steer * s.driftDir; // -1..+1
+      const baseDriftTurn = 0.88 * manMult;
+      const turnMult = inward < 0 ? 1.0 + 0.88 * inward : 1.0 + 0.85 * inward; // 0.12x .. 1.0x .. 1.85x
       const brakeTighten = input.brake > 0.15 ? 1.18 : 1.0;
       if (input.brake > 0.15 && input.accelerate > 0.05) {
         s.speed = Math.max(16, s.speed - 14 * input.brake * dt);
       }
-      const driftTurnRate = 1.48 * manMult * turnMult * brakeTighten;
+      const driftTurnRate = baseDriftTurn * turnMult * brakeTighten;
       s.yaw -= s.driftDir * driftTurnRate * speedFactor * dt;
-      const targetSlip = -s.driftDir * (0.34 + 0.14 * inward);
-      s.visualYawOffset = THREE.MathUtils.lerp(s.visualYawOffset, targetSlip, dt * 12);
+
+      // Visual slip angle clearly reflects understeer (straighter) vs oversteer (rear kicks out)
+      const targetSlip = -s.driftDir * (0.28 + 0.20 * inward);
+      s.visualYawOffset = THREE.MathUtils.lerp(s.visualYawOffset, targetSlip, dt * 11);
+
+      // Subtle lateral slide: pushes outward in understeer, pulls inward on oversteer bite
+      const rightX = Math.cos(s.yaw);
+      const rightZ = -Math.sin(s.yaw);
+      const lateralSlide = -s.driftDir * (0.14 - 0.18 * inward) * s.speed * 0.22;
+      s.position.x += rightX * lateralSlide * dt;
+      s.position.z += rightZ * lateralSlide * dt;
     } else {
-      const normalTurnRate = 2.05 * manMult;
+      const normalTurnRate = 1.95 * manMult;
       s.yaw -= input.steer * normalTurnRate * speedFactor * reverseSign * dt;
-      // Pre-lean slightly during hop if steering
-      const hopLean = s.hopY > 0.02 ? -input.steer * 0.22 : 0;
+      const hopLean = s.hopY > 0.02 ? -input.steer * 0.2 : 0;
       s.visualYawOffset = THREE.MathUtils.lerp(s.visualYawOffset, hopLean, dt * 12);
     }
     s.steerVisual = THREE.MathUtils.lerp(s.steerVisual, input.steer, dt * 12);
@@ -596,20 +609,29 @@ export class KartPhysics {
 
     if (s.driftDir !== 0) {
       if (!input.driftHeld || s.speed < 10) {
-        // Release Mini-Turbo boost immediately upon letting go of A / Drift
+        // Commensurate boost: even a short drift (>= 25 units) grants a proportional micro-turbo!
+        const mtbBonus = 0.90 + (s.stats.mtb - 1) * 0.05;
         if (s.driftLevel > 0) {
           const idx = s.driftLevel - 1;
-          const mtbBonus = 0.90 + (s.stats.mtb - 1) * 0.05;
           const kinds: BoostKind[] = ['mini1', 'mini2', 'mini3'];
           this.applyBoost(MINI_TURBO_DURATION[idx] * mtbBonus, MINI_TURBO_MULT[idx], kinds[idx]);
+        } else if (s.driftCharge >= MIN_MICRO_DRIFT_CHARGE) {
+          const frac = THREE.MathUtils.clamp(
+            (s.driftCharge - MIN_MICRO_DRIFT_CHARGE) / (DRIFT_THRESHOLDS[0] - MIN_MICRO_DRIFT_CHARGE),
+            0,
+            1,
+          );
+          const dur = (0.28 + frac * 0.30) * mtbBonus;
+          const mult = 1.14 + frac * 0.08;
+          this.applyBoost(dur, mult, 'mini1');
         }
         s.driftDir = 0;
         s.driftCharge = 0;
         s.driftLevel = 0;
       } else {
-        // Authentic MK8D charge counter: 5 units/frame (300/s) when steering inward >= 0.45, else 2 units/frame (120/s)
+        // Charge scales smoothly from wide/understeer (150/s) up to tight oversteer (320/s)
         const inward = input.steer * s.driftDir;
-        const baseUnitsPerSec = inward >= 0.45 ? 300 : 120;
+        const baseUnitsPerSec = inward >= 0.3 ? 320 : inward >= -0.2 ? 210 : 150;
         const mtbChargeMult = 0.90 + (s.stats.mtb - 1) * 0.05;
         const quickDriftMult = s.perkId === 'quickDrift' ? 1.15 : 1.0;
         s.driftCharge += dt * baseUnitsPerSec * mtbChargeMult * quickDriftMult;
