@@ -1,8 +1,9 @@
 import * as THREE from 'three';
+import type { CharacterPerkId } from '../data/characters';
 import type { InputState } from '../input/InputManager';
 import { TrackMath, type SurfaceType } from './TrackMath';
 
-export type BoostKind = 'none' | 'mini1' | 'mini2' | 'mini3' | 'rocket' | 'pad';
+export type BoostKind = 'none' | 'mini1' | 'mini2' | 'mini3' | 'rocket' | 'pad' | 'slipstream';
 
 export interface KartStats {
   vel: number; // 1..5
@@ -27,6 +28,8 @@ export interface KartState {
   boostTimer: number;
   boostMult: number;
   boostKind: BoostKind;
+  slipstreamTimer: number;
+  slipstreamProgress: number; // 0..1
   surface: SurfaceType;
   sampleIndex: number;
   lastValidSampleIndex: number;
@@ -36,6 +39,7 @@ export interface KartState {
   cameraShake: number;
   coins: number;
   stats: KartStats;
+  perkId: CharacterPerkId;
 }
 
 const BASE_MAX_SPEED = 44; // m/s (~158 km/h visual)
@@ -55,7 +59,11 @@ export class KartPhysics {
   public readonly state: KartState;
   private boostPadCooldown = 0;
 
-  constructor(trackMath: TrackMath, stats: KartStats = { vel: 3, acc: 3, man: 3, pes: 3, mtb: 3 }) {
+  constructor(
+    trackMath: TrackMath,
+    stats: KartStats = { vel: 3, acc: 3, man: 3, pes: 3, mtb: 3 },
+    perkId: CharacterPerkId = 'sparkStart',
+  ) {
     const start = trackMath.getStartTransform();
     this.state = {
       position: start.position.clone(),
@@ -72,6 +80,8 @@ export class KartPhysics {
       boostTimer: 0,
       boostMult: 1,
       boostKind: 'none',
+      slipstreamTimer: 0,
+      slipstreamProgress: 0,
       surface: 'asphalt',
       sampleIndex: 0,
       lastValidSampleIndex: 0,
@@ -81,14 +91,28 @@ export class KartPhysics {
       cameraShake: 0,
       coins: 0,
       stats,
+      perkId,
     };
   }
 
   public resetToStart(trackMath: TrackMath): void {
-    const start = trackMath.getStartTransform();
+    this.resetToGrid(trackMath, 0);
+  }
+
+  public resetToGrid(trackMath: TrackMath, gridSlot: number): void {
+    const n = trackMath.sampleCount;
+    // Place grid slots slightly behind start line (row spacing ~6m, 2 columns)
+    const row = Math.floor(gridSlot / 2);
+    const col = gridSlot % 2 === 0 ? -1 : 1;
+    const backSamples = Math.round(((3.5 + row * 6.5) / trackMath.totalLength) * n);
+    const sampleIdx = ((n - backSamples) % n + n) % n;
+    const sample = trackMath.samples[sampleIdx];
+    const lateral = col * 3.1;
+
     const s = this.state;
-    s.position.copy(start.position);
-    s.yaw = start.yaw;
+    s.position.copy(sample.position).addScaledVector(sample.right, lateral);
+    s.position.y += 0.05;
+    s.yaw = Math.atan2(-sample.tangent.x, -sample.tangent.z);
     s.speed = 0;
     s.steerVisual = 0;
     s.hopY = 0;
@@ -100,24 +124,35 @@ export class KartPhysics {
     s.boostTimer = 0;
     s.boostMult = 1;
     s.boostKind = 'none';
+    s.slipstreamTimer = 0;
+    s.slipstreamProgress = 0;
     s.surface = 'asphalt';
-    s.sampleIndex = 0;
-    s.lastValidSampleIndex = 0;
+    s.sampleIndex = sampleIdx;
+    s.lastValidSampleIndex = sampleIdx;
     s.respawnTimer = 0;
     s.invulnerableTimer = 0;
     s.stallTimer = 0;
     s.cameraShake = 0;
+    s.coins = 0;
     this.boostPadCooldown = 0;
   }
 
   public applyBoost(duration: number, mult: number, kind: BoostKind): void {
     const s = this.state;
+    const sparkBonus =
+      s.perkId === 'sparkStart' && (kind === 'rocket' || kind === 'pad') ? 1.15 : 1.0;
+    const finalDur = duration * sparkBonus;
     if (mult >= s.boostMult || s.boostTimer <= 0) {
       s.boostMult = mult;
       s.boostKind = kind;
     }
-    s.boostTimer = Math.max(s.boostTimer, duration);
+    s.boostTimer = Math.max(s.boostTimer, finalDur);
     s.speed = Math.max(s.speed, BASE_MAX_SPEED * Math.min(mult, 1.18));
+  }
+
+  public loseCoins(): void {
+    const loss = this.state.perkId === 'heavyArmor' ? 1 : 2;
+    this.state.coins = Math.max(0, this.state.coins - loss);
   }
 
   public applyStall(duration = 1.0): void {
@@ -125,7 +160,13 @@ export class KartPhysics {
     this.state.speed = 0;
   }
 
-  public step(dt: number, input: InputState, trackMath: TrackMath, canMove: boolean): void {
+  public step(
+    dt: number,
+    input: InputState,
+    trackMath: TrackMath,
+    canMove: boolean,
+    speedScale = 1.0,
+  ): void {
     const s = this.state;
     s.cameraShake = Math.max(0, s.cameraShake - dt * 3.5);
     if (s.invulnerableTimer > 0) s.invulnerableTimer = Math.max(0, s.invulnerableTimer - dt);
@@ -145,6 +186,8 @@ export class KartPhysics {
         s.driftDir = 0;
         s.driftCharge = 0;
         s.driftLevel = 0;
+        s.slipstreamTimer = 0;
+        s.slipstreamProgress = 0;
         s.invulnerableTimer = 1.5;
         s.sampleIndex = s.lastValidSampleIndex;
       }
@@ -176,12 +219,14 @@ export class KartPhysics {
     const hasBoost = s.boostTimer > 0;
     const coinMult = 1 + Math.min(10, s.coins) * 0.01;
     const statVelMult = 0.94 + (s.stats.vel - 1) * 0.03;
-    const surfaceMult = s.surface === 'offroad' && !hasBoost ? OFFROAD_SPEED_MULT : 1.0;
-    const targetMaxSpeed = BASE_MAX_SPEED * statVelMult * coinMult * surfaceMult * s.boostMult;
+    const offroadCap = s.perkId === 'trailGrip' ? 0.70 : OFFROAD_SPEED_MULT;
+    const surfaceMult = s.surface === 'offroad' && !hasBoost ? offroadCap : 1.0;
+    const targetMaxSpeed = BASE_MAX_SPEED * statVelMult * coinMult * surfaceMult * s.boostMult * speedScale;
     s.maxSpeed = targetMaxSpeed;
 
-    // Longitudinal acceleration / braking
-    const accelRate = BASE_ACCEL * (0.9 + (s.stats.acc - 1) * 0.05) * (hasBoost ? 1.6 : 1);
+    // Longitudinal acceleration / braking (Momentum perk boosts low-speed recovery)
+    const momentumBonus = s.perkId === 'momentum' && s.speed < 22 ? 1.35 : 1.0;
+    const accelRate = BASE_ACCEL * (0.9 + (s.stats.acc - 1) * 0.05) * momentumBonus * (hasBoost ? 1.6 : 1);
     if (hasBoost) {
       s.speed = Math.min(targetMaxSpeed, s.speed + accelRate * 1.4 * dt);
     } else if (input.accelerate > 0.05) {
@@ -189,7 +234,6 @@ export class KartPhysics {
       if (s.speed < desired) {
         s.speed = Math.min(desired, s.speed + accelRate * dt);
       } else {
-        // Softly decay when entering off-road or boost ends
         s.speed = Math.max(desired, s.speed - COAST_DECEL * 1.6 * dt);
       }
     } else if (input.brake > 0.05) {
@@ -215,8 +259,7 @@ export class KartPhysics {
     const manMult = 0.92 + (s.stats.man - 1) * 0.05;
 
     if (s.driftDir !== 0) {
-      // Locked drift arc with inward/outward modulation
-      const inward = input.steer * s.driftDir; // +1 into turn, -1 counter-steer
+      const inward = input.steer * s.driftDir;
       const driftTurnRate = 1.62 * manMult * (1.0 + 0.52 * inward);
       s.yaw -= s.driftDir * driftTurnRate * speedFactor * dt;
       s.visualYawOffset = THREE.MathUtils.lerp(s.visualYawOffset, -s.driftDir * 0.28, dt * 10);
@@ -268,6 +311,7 @@ export class KartPhysics {
 
     // Out-of-bounds respawn trigger
     if (q.surface === 'out_of_bounds') {
+      this.loseCoins();
       s.respawnTimer = 1.2;
       s.driftDir = 0;
       s.driftCharge = 0;
@@ -279,22 +323,102 @@ export class KartPhysics {
     s.position.y = q.groundY + s.hopY;
   }
 
+  public updateSlipstream(dt: number, allKarts: KartPhysics[]): void {
+    const s = this.state;
+    if (s.respawnTimer > 0 || s.stallTimer > 0 || s.speed < 22 || s.boostTimer > 0) {
+      s.slipstreamTimer = Math.max(0, s.slipstreamTimer - dt * 2.5);
+      s.slipstreamProgress = 0;
+      return;
+    }
+
+    const fwdX = -Math.sin(s.yaw);
+    const fwdZ = -Math.cos(s.yaw);
+    let inDraft = false;
+
+    for (let i = 0; i < allKarts.length; i++) {
+      const other = allKarts[i].state;
+      if (other === s || other.respawnTimer > 0) continue;
+      const dx = other.position.x - s.position.x;
+      const dz = other.position.z - s.position.z;
+      const distSq = dx * dx + dz * dz;
+      // Within 12m ahead in a narrow cone (cos(18deg) ~= 0.95)
+      if (distSq > 4 && distSq < 144) {
+        const dist = Math.sqrt(distSq);
+        const dot = (dx * fwdX + dz * fwdZ) / dist;
+        if (dot > 0.94) {
+          inDraft = true;
+          break;
+        }
+      }
+    }
+
+    const neededTime = s.perkId === 'aeroHunter' ? 1.0 : 1.5;
+    if (inDraft) {
+      s.slipstreamTimer += dt;
+      s.slipstreamProgress = Math.min(1, s.slipstreamTimer / neededTime);
+      if (s.slipstreamTimer >= neededTime) {
+        s.slipstreamTimer = 0;
+        s.slipstreamProgress = 0;
+        this.applyBoost(1.5, 1.25, 'slipstream');
+      }
+    } else {
+      s.slipstreamTimer = Math.max(0, s.slipstreamTimer - dt * 1.8);
+      s.slipstreamProgress = Math.min(1, s.slipstreamTimer / neededTime);
+    }
+  }
+
+  public static resolveKartCollisions(karts: KartPhysics[]): void {
+    const minDist = 2.05;
+    const minDistSq = minDist * minDist;
+
+    for (let i = 0; i < karts.length; i++) {
+      const a = karts[i].state;
+      if (a.respawnTimer > 0) continue;
+      for (let j = i + 1; j < karts.length; j++) {
+        const b = karts[j].state;
+        if (b.respawnTimer > 0) continue;
+
+        const dx = b.position.x - a.position.x;
+        const dz = b.position.z - a.position.z;
+        const distSq = dx * dx + dz * dz;
+        if (distSq < minDistSq && distSq > 0.0001) {
+          const dist = Math.sqrt(distSq);
+          const overlap = minDist - dist;
+          const nx = dx / dist;
+          const nz = dz / dist;
+
+          // Heavier kart pushes lighter kart more
+          const weightA = a.stats.pes;
+          const weightB = b.stats.pes;
+          const totalW = weightA + weightB;
+          const pushA = overlap * (weightB / totalW);
+          const pushB = overlap * (weightA / totalW);
+
+          a.position.x -= nx * pushA;
+          a.position.z -= nz * pushA;
+          b.position.x += nx * pushB;
+          b.position.z += nz * pushB;
+
+          a.cameraShake = Math.max(a.cameraShake, 0.14);
+          b.cameraShake = Math.max(b.cameraShake, 0.14);
+        }
+      }
+    }
+  }
+
   private updateHopAndDrift(dt: number, input: InputState): void {
     const s = this.state;
 
-    // Trigger hop on drift press
     if (input.driftPressed && s.hopY <= 0.001 && s.speed > 10) {
       s.hopVelY = HOP_IMPULSE;
     }
 
-    // Hop vertical integration
     if (s.hopY > 0 || s.hopVelY > 0) {
       s.hopY += s.hopVelY * dt;
       s.hopVelY -= GRAVITY * dt;
       if (s.hopY <= 0) {
         s.hopY = 0;
         s.hopVelY = 0;
-        // Enter drift upon landing if holding drift + steering
         if (input.driftHeld && Math.abs(input.steer) > 0.18 && s.speed > 14) {
           s.driftDir = input.steer > 0 ? 1 : -1;
           s.driftCharge = 0;
@@ -303,7 +427,6 @@ export class KartPhysics {
       }
     }
 
-    // Maintain or release drift
     if (s.driftDir !== 0) {
       if (!input.driftHeld || s.speed < 12) {
         if (s.driftLevel > 0) {
@@ -316,9 +439,9 @@ export class KartPhysics {
         s.driftCharge = 0;
         s.driftLevel = 0;
       } else {
-        // Charge faster when steering into the turn
         const inward = input.steer * s.driftDir;
-        const chargeRate = 1.0 + 0.35 * Math.max(0, inward) - 0.25 * Math.max(0, -inward);
+        const quickDriftMult = s.perkId === 'quickDrift' ? 1.15 : 1.0;
+        const chargeRate = (1.0 + 0.35 * Math.max(0, inward) - 0.25 * Math.max(0, -inward)) * quickDriftMult;
         s.driftCharge += dt * chargeRate;
 
         if (s.driftCharge >= DRIFT_THRESHOLDS[2]) s.driftLevel = 3;

@@ -1,14 +1,17 @@
 import './style.css';
+import { CHARACTERS } from './data/characters';
 import { CIRCUITO_SOLARE } from './data/tracks';
 import { InputManager } from './input/InputManager';
 import { TrackMath } from './game/TrackMath';
 import { TrackBuilder } from './game/TrackBuilder';
 import { KartPhysics } from './game/KartPhysics';
+import { AIController } from './game/AIController';
+import { RaceManager, type RacerEntry } from './game/RaceManager';
 import { KartMesh } from './render/KartMesh';
 import { SceneManager } from './render/SceneManager';
-import { Phase1Overlay } from './ui/Phase1Overlay';
+import { HUD } from './ui/HUD';
 
-type GamePhase = 'COUNTDOWN' | 'RACING' | 'PAUSED';
+type GamePhase = 'COUNTDOWN' | 'RACING' | 'PAUSED' | 'FINISHED';
 
 const FIXED_DT = 1 / 60;
 const COUNTDOWN_DURATION = 3.0;
@@ -21,11 +24,29 @@ const sceneManager = new SceneManager(appEl, CIRCUITO_SOLARE.theme);
 const builtTrack = TrackBuilder.build(trackMath);
 sceneManager.scene.add(builtTrack.group);
 
-const kartPhysics = new KartPhysics(trackMath);
-const kartMesh = new KartMesh();
-sceneManager.scene.add(kartMesh.root);
+const raceManager = new RaceManager(trackMath);
+sceneManager.scene.add(raceManager.coinGroup);
 
-const overlay = new Phase1Overlay(appEl);
+const kartMeshes: KartMesh[] = [];
+const aiControllers = new Map<string, AIController>();
+const allPhysics: KartPhysics[] = [];
+
+// Spawn 6 racers (Player = Volt, 5 CPUs = Pip, Kora, Nyx, Rex, Bram)
+CHARACTERS.forEach((char, idx) => {
+  const isPlayer = idx === 0;
+  const physics = new KartPhysics(trackMath, char.stats, char.perkId);
+  const mesh = new KartMesh(char.palette);
+  sceneManager.scene.add(mesh.root);
+  kartMeshes.push(mesh);
+  allPhysics.push(physics);
+  raceManager.addRacer(char, isPlayer, physics);
+  if (!isPlayer) {
+    aiControllers.set(char.id, new AIController(idx));
+  }
+});
+
+const playerRacer: RacerEntry = raceManager.racers[0];
+const hud = new HUD(appEl, trackMath);
 
 let phase: GamePhase = 'COUNTDOWN';
 let countdownTimer = COUNTDOWN_DURATION;
@@ -34,8 +55,8 @@ let goBannerTimer = 0;
 let goBannerSub = '';
 let goBannerColor = '#22c55e';
 
-function restartRun(): void {
-  kartPhysics.resetToStart(trackMath);
+function restartRace(): void {
+  raceManager.reset(trackMath);
   phase = 'COUNTDOWN';
   countdownTimer = COUNTDOWN_DURATION;
   accelTooEarly = false;
@@ -43,21 +64,25 @@ function restartRun(): void {
   goBannerSub = '';
 }
 
+restartRace();
+
 let accumulator = 0;
 let lastTime = performance.now();
 
 function stepFixed(dt: number): void {
   const input = inputManager.poll();
 
-  if (input.pausePressed && phase !== 'COUNTDOWN') {
-    phase = phase === 'PAUSED' ? 'RACING' : 'PAUSED';
-  }
-  if (input.restartPressed) {
-    restartRun();
+  if (input.restartPressed || (phase === 'FINISHED' && input.pausePressed)) {
+    restartRace();
     return;
   }
+
+  if (input.pausePressed && (phase === 'RACING' || phase === 'PAUSED')) {
+    phase = phase === 'PAUSED' ? 'RACING' : 'PAUSED';
+  }
+
   if (phase === 'PAUSED') {
-    overlay.update(kartPhysics.state, input, 'PAUSA', 'Premi Start / Esc per riprendere', '#f8fafc');
+    hud.update(playerRacer, raceManager, trackMath, input, 'PAUSA', 'Premi Start / Esc per riprendere', '#f8fafc');
     return;
   }
 
@@ -67,7 +92,6 @@ function stepFixed(dt: number): void {
 
   if (phase === 'COUNTDOWN') {
     countdownTimer -= dt;
-    // Rocket Start check: pressing gas before the final ~0.72s window causes engine stall on GO
     if (countdownTimer > ROCKET_WINDOW_SEC && input.accelerate > 0.35) {
       accelTooEarly = true;
     }
@@ -81,11 +105,11 @@ function stepFixed(dt: number): void {
       phase = 'RACING';
       goBannerTimer = 1.1;
       if (input.accelerate > 0.35 && !accelTooEarly) {
-        kartPhysics.applyBoost(1.2, 1.3, 'rocket');
+        playerRacer.physics.applyBoost(1.2, 1.3, 'rocket');
         goBannerSub = 'ROCKET START!';
         goBannerColor = '#38bdf8';
       } else if (input.accelerate > 0.35 && accelTooEarly) {
-        kartPhysics.applyStall(1.0);
+        playerRacer.physics.applyStall(1.0);
         goBannerSub = 'STALLO MOTORE!';
         goBannerColor = '#ef4444';
       } else {
@@ -98,19 +122,60 @@ function stepFixed(dt: number): void {
     bannerText = 'GO!';
     bannerSub = goBannerSub;
     bannerColor = goBannerColor;
+  } else if (raceManager.finalLapBannerTimer > 0) {
+    bannerText = 'GIRO FINALE!';
+    bannerSub = 'Ultimo giro!';
+    bannerColor = '#facc15';
   }
 
-  kartPhysics.step(dt, input, trackMath, phase === 'RACING');
-  kartMesh.sync(kartPhysics.state, dt);
-  sceneManager.updateEffects(kartPhysics.state, dt);
-  sceneManager.updateCamera(kartPhysics.state, input.lookBack, dt);
+  const canMove = phase === 'RACING' || phase === 'FINISHED';
+  const allStates = allPhysics.map((p) => p.state);
 
-  // Scroll boost pad chevron textures
+  // Step all 6 karts
+  for (let i = 0; i < raceManager.racers.length; i++) {
+    const r = raceManager.racers[i];
+    if (r.isPlayer && !r.finished) {
+      r.physics.step(dt, input, trackMath, canMove, 1.0);
+    } else {
+      const ai = aiControllers.get(r.id) ?? new AIController(0);
+      const { input: aiIn, rubberBandMult } = ai.computeInput(
+        dt,
+        r.physics.state,
+        allStates,
+        trackMath,
+        raceManager.coins,
+        playerRacer.totalProgress,
+        r.totalProgress,
+      );
+      r.physics.step(dt, aiIn, trackMath, canMove, r.finished ? 0.85 : rubberBandMult);
+    }
+  }
+
+  // Slipstream & kart-to-kart weight collisions
+  if (canMove) {
+    for (let i = 0; i < allPhysics.length; i++) {
+      allPhysics[i].updateSlipstream(dt, allPhysics);
+    }
+    KartPhysics.resolveKartCollisions(allPhysics);
+  }
+
+  raceManager.step(dt, trackMath, phase === 'RACING' || phase === 'FINISHED');
+  if (playerRacer.finished && phase === 'RACING') {
+    phase = 'FINISHED';
+  }
+
+  // Sync 3D meshes & player effects/camera
+  for (let i = 0; i < raceManager.racers.length; i++) {
+    kartMeshes[i].sync(raceManager.racers[i].physics.state, dt);
+  }
+  sceneManager.updateEffects(playerRacer.physics.state, dt);
+  sceneManager.updateCamera(playerRacer.physics.state, input.lookBack, dt);
+
   for (const tex of builtTrack.boostTextures) {
     tex.offset.y -= dt * 1.8;
   }
 
-  overlay.update(kartPhysics.state, input, bannerText, bannerSub, bannerColor);
+  hud.update(playerRacer, raceManager, trackMath, input, bannerText, bannerSub, bannerColor);
 }
 
 function animate(now: number): void {

@@ -1,0 +1,289 @@
+import type { InputState } from '../input/InputManager';
+import type { RaceManager, RacerEntry } from '../game/RaceManager';
+import type { TrackMath } from '../game/TrackMath';
+
+interface MapBounds {
+  minX: number;
+  minZ: number;
+  scale: number;
+  offsetX: number;
+  offsetY: number;
+}
+
+function formatTime(sec: number): string {
+  const m = Math.floor(sec / 60);
+  const s = Math.floor(sec % 60);
+  const cs = Math.floor((sec * 100) % 100);
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${String(cs).padStart(2, '0')}`;
+}
+
+export class HUD {
+  private readonly root: HTMLDivElement;
+  private readonly badgeEl: HTMLDivElement;
+  private readonly badgeTextEl: HTMLSpanElement;
+  private readonly lapEl: HTMLSpanElement;
+  private readonly timeEl: HTMLSpanElement;
+  private readonly coinsEl: HTMLSpanElement;
+  private readonly rankEl: HTMLSpanElement;
+  private readonly speedEl: HTMLSpanElement;
+  private readonly statusEl: HTMLDivElement;
+  private readonly wrongWayEl: HTMLDivElement;
+  private readonly slipLinesEl: HTMLDivElement;
+  private readonly bannerEl: HTMLDivElement;
+  private readonly bannerMainEl: HTMLDivElement;
+  private readonly bannerSubEl: HTMLDivElement;
+  private readonly finishPanelEl: HTMLDivElement;
+  private readonly finishListEl: HTMLDivElement;
+  private readonly mapCanvas: HTMLCanvasElement;
+  private readonly mapCtx: CanvasRenderingContext2D;
+  private mapBounds: MapBounds;
+
+  constructor(parent: HTMLElement, trackMath: TrackMath) {
+    this.root = document.createElement('div');
+    this.root.className = 'hud-overlay';
+    this.root.innerHTML = `
+      <div class="slipstream-lines" data-role="slip-lines"></div>
+      <div class="hud-top-left">
+        <div class="item-box" title="Oggetto (Fase 3)">
+          <span class="item-placeholder">—</span>
+        </div>
+        <div class="input-badge inline" data-role="badge">
+          <span class="input-dot"></span>
+          <span data-role="badge-text">Tastiera</span>
+        </div>
+      </div>
+
+      <div class="hud-top-right">
+        <div class="hud-stat">
+          <span class="hud-label">GIRO</span>
+          <span class="hud-val" data-role="lap">1/3</span>
+        </div>
+        <div class="hud-stat">
+          <span class="hud-label">TEMPO</span>
+          <span class="hud-val mono" data-role="time">00:00.00</span>
+        </div>
+        <div class="hud-stat coin-stat">
+          <span class="coin-icon">●</span>
+          <span class="hud-val" data-role="coins">0/10</span>
+        </div>
+      </div>
+
+      <div class="wrong-way" data-role="wrong-way">▲ CONTROMANO ▲</div>
+
+      <div class="center-banner" data-role="banner">
+        <div data-role="banner-main">3</div>
+        <div class="center-sub" data-role="banner-sub"></div>
+      </div>
+
+      <div class="finish-panel" data-role="finish-panel">
+        <h2>ARRIVO!</h2>
+        <div class="finish-list" data-role="finish-list"></div>
+        <div class="finish-hint">Premi <strong>R</strong> o <strong>Start</strong> per una nuova gara</div>
+      </div>
+
+      <div class="minimap-wrap">
+        <canvas width="176" height="176" data-role="minimap"></canvas>
+      </div>
+
+      <div class="hud-bottom-right">
+        <div class="rank-badge">
+          <span class="rank-num" data-role="rank">1°</span>
+          <span class="rank-total">/ 6</span>
+        </div>
+        <div class="speed-panel compact">
+          <div>
+            <span class="speed-value" data-role="speed">0</span>
+            <span class="speed-unit">KM/H</span>
+          </div>
+          <div class="status-tag" data-role="status"></div>
+        </div>
+      </div>
+    `;
+    parent.appendChild(this.root);
+
+    this.badgeEl = this.root.querySelector('[data-role="badge"]') as HTMLDivElement;
+    this.badgeTextEl = this.root.querySelector('[data-role="badge-text"]') as HTMLSpanElement;
+    this.lapEl = this.root.querySelector('[data-role="lap"]') as HTMLSpanElement;
+    this.timeEl = this.root.querySelector('[data-role="time"]') as HTMLSpanElement;
+    this.coinsEl = this.root.querySelector('[data-role="coins"]') as HTMLSpanElement;
+    this.rankEl = this.root.querySelector('[data-role="rank"]') as HTMLSpanElement;
+    this.speedEl = this.root.querySelector('[data-role="speed"]') as HTMLSpanElement;
+    this.statusEl = this.root.querySelector('[data-role="status"]') as HTMLDivElement;
+    this.wrongWayEl = this.root.querySelector('[data-role="wrong-way"]') as HTMLDivElement;
+    this.slipLinesEl = this.root.querySelector('[data-role="slip-lines"]') as HTMLDivElement;
+    this.bannerEl = this.root.querySelector('[data-role="banner"]') as HTMLDivElement;
+    this.bannerMainEl = this.root.querySelector('[data-role="banner-main"]') as HTMLDivElement;
+    this.bannerSubEl = this.root.querySelector('[data-role="banner-sub"]') as HTMLDivElement;
+    this.finishPanelEl = this.root.querySelector('[data-role="finish-panel"]') as HTMLDivElement;
+    this.finishListEl = this.root.querySelector('[data-role="finish-list"]') as HTMLDivElement;
+    this.mapCanvas = this.root.querySelector('[data-role="minimap"]') as HTMLCanvasElement;
+    this.mapCtx = this.mapCanvas.getContext('2d')!;
+    this.mapBounds = this.computeMapBounds(trackMath);
+  }
+
+  private computeMapBounds(tm: TrackMath): MapBounds {
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    for (const s of tm.samples) {
+      if (s.position.x < minX) minX = s.position.x;
+      if (s.position.x > maxX) maxX = s.position.x;
+      if (s.position.z < minZ) minZ = s.position.z;
+      if (s.position.z > maxZ) maxZ = s.position.z;
+    }
+    const pad = 18;
+    const w = this.mapCanvas.width - pad * 2;
+    const h = this.mapCanvas.height - pad * 2;
+    const spanX = Math.max(1, maxX - minX);
+    const spanZ = Math.max(1, maxZ - minZ);
+    const scale = Math.min(w / spanX, h / spanZ);
+    return {
+      minX,
+      minZ,
+      scale,
+      offsetX: pad + (w - spanX * scale) * 0.5,
+      offsetY: pad + (h - spanZ * scale) * 0.5,
+    };
+  }
+
+  public update(
+    player: RacerEntry,
+    race: RaceManager,
+    trackMath: TrackMath,
+    input: InputState,
+    bannerText: string,
+    bannerSub: string,
+    bannerColor: string,
+  ): void {
+    const st = player.physics.state;
+
+    this.badgeEl.classList.toggle('gamepad', input.gamepadConnected);
+    this.badgeTextEl.textContent = input.gamepadConnected ? 'Gamepad Connesso' : 'Tastiera';
+
+    this.lapEl.textContent = `${Math.min(player.lap, race.totalLaps)}/${race.totalLaps}`;
+    this.timeEl.textContent = formatTime(player.finished ? player.finishTime : race.raceTime);
+    this.coinsEl.textContent = `${st.coins}/10`;
+    this.rankEl.textContent = `${player.rank}°`;
+    this.speedEl.textContent = String(Math.round(Math.abs(st.speed) * 3.6));
+
+    // Slipstream / Boost air lines
+    const airIntensity = st.boostTimer > 0 ? 0.85 : st.slipstreamProgress;
+    this.slipLinesEl.style.opacity = airIntensity > 0.08 ? String(airIntensity * 0.75) : '0';
+
+    // Wrong-way indicator
+    this.wrongWayEl.classList.toggle('visible', player.wrongWay);
+
+    // Status tag
+    if (st.respawnTimer > 0) {
+      this.statusEl.textContent = 'RECUPERO...';
+      this.statusEl.style.color = '#fbbf24';
+    } else if (st.stallTimer > 0) {
+      this.statusEl.textContent = 'STALLO!';
+      this.statusEl.style.color = '#ef4444';
+    } else if (st.boostTimer > 0) {
+      const label =
+        st.boostKind === 'slipstream'
+          ? 'SCIA TURBO!'
+          : st.boostKind === 'rocket'
+            ? 'ROCKET START!'
+            : st.boostKind === 'pad'
+              ? 'BOOST PAD!'
+              : st.boostKind === 'mini3'
+                ? 'ULTRA MINI-TURBO!'
+                : st.boostKind === 'mini2'
+                  ? 'SUPER MINI-TURBO!'
+                  : 'MINI-TURBO!';
+      this.statusEl.textContent = label;
+      this.statusEl.style.color = st.boostKind === 'mini3' ? '#c084fc' : '#38bdf8';
+    } else if (st.slipstreamProgress > 0.1) {
+      this.statusEl.textContent = `SCIA ${Math.round(st.slipstreamProgress * 100)}%`;
+      this.statusEl.style.color = '#7dd3fc';
+    } else if (st.driftDir !== 0) {
+      const labels = ['DRIFT...', 'DRIFT BLU', 'DRIFT ARANCIO', 'DRIFT VIOLA'];
+      const colors = ['#e2e8f0', '#38bdf8', '#fb923c', '#c084fc'];
+      this.statusEl.textContent = labels[st.driftLevel];
+      this.statusEl.style.color = colors[st.driftLevel];
+    } else if (st.surface === 'offroad') {
+      this.statusEl.textContent = 'FUORISTRADA';
+      this.statusEl.style.color = '#86efac';
+    } else {
+      this.statusEl.textContent = '';
+    }
+
+    // Center banner (countdown / final lap / pause)
+    if (bannerText) {
+      this.bannerEl.classList.add('visible');
+      this.bannerMainEl.textContent = bannerText;
+      this.bannerMainEl.style.color = bannerColor;
+      this.bannerSubEl.textContent = bannerSub;
+    } else {
+      this.bannerEl.classList.remove('visible');
+    }
+
+    // Finish panel
+    if (player.finished) {
+      this.finishPanelEl.classList.add('visible');
+      const sorted = [...race.racers].sort((a, b) => a.rank - b.rank);
+      this.finishListEl.innerHTML = sorted
+        .map(
+          (r) => `
+          <div class="finish-row ${r.isPlayer ? 'me' : ''}">
+            <span>${r.rank}°</span>
+            <span class="dot" style="background:${r.character.dotColor}"></span>
+            <span class="name">${r.character.name}${r.isPlayer ? ' (TU)' : ''}</span>
+            <span class="mono">${r.finished ? formatTime(r.finishTime) : 'In gara'}</span>
+          </div>`,
+        )
+        .join('');
+    } else {
+      this.finishPanelEl.classList.remove('visible');
+    }
+
+    this.drawMinimap(trackMath, race.racers);
+  }
+
+  private drawMinimap(tm: TrackMath, racers: RacerEntry[]): void {
+    const ctx = this.mapCtx;
+    const { minX, minZ, scale, offsetX, offsetY } = this.mapBounds;
+    ctx.clearRect(0, 0, this.mapCanvas.width, this.mapCanvas.height);
+
+    const toX = (x: number) => offsetX + (x - minX) * scale;
+    const toY = (z: number) => offsetY + (z - minZ) * scale;
+
+    // Track outline
+    ctx.beginPath();
+    for (let i = 0; i < tm.samples.length; i += 2) {
+      const p = tm.samples[i].position;
+      if (i === 0) ctx.moveTo(toX(p.x), toY(p.z));
+      else ctx.lineTo(toX(p.x), toY(p.z));
+    }
+    ctx.closePath();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
+    ctx.lineWidth = 8;
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    // Start line marker
+    const s0 = tm.samples[0].position;
+    ctx.fillStyle = '#facc15';
+    ctx.fillRect(toX(s0.x) - 4, toY(s0.z) - 4, 8, 8);
+
+    // Draw CPU dots first, then player highlighted on top
+    const ordered = [...racers].sort((a, b) => Number(a.isPlayer) - Number(b.isPlayer));
+    for (const r of ordered) {
+      const p = r.physics.state.position;
+      const x = toX(p.x);
+      const y = toY(p.z);
+      ctx.beginPath();
+      ctx.arc(x, y, r.isPlayer ? 6 : 4.2, 0, Math.PI * 2);
+      ctx.fillStyle = r.character.dotColor;
+      ctx.fill();
+      ctx.lineWidth = r.isPlayer ? 2.4 : 1.2;
+      ctx.strokeStyle = r.isPlayer ? '#ffffff' : '#0f172a';
+      ctx.stroke();
+    }
+  }
+}

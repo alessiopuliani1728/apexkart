@@ -1,21 +1,18 @@
 # TURBO APEX KART — PROGRESS
 
-## Fase Completata
-- **FASE 1 — Core Engine, Pista 1, Fisica & Gamepad** (Completata, `npm run build` OK)
+## Fasi Completate
+- **FASE 1** — Core Engine, Circuito Solare, Fisica Arcade/Drift, Gamepad + Tastiera, GitHub Pages CI.
+- **FASE 2** — Roster 6 Piloti, 5 CPU, Giri/Checkpoint, Monete, Slipstream, HUD + Minimappa 2D (`npm run build` OK).
 
-## File Creati
-- `package.json`, `tsconfig.json`, `vite.config.ts`, `index.html`, `src/style.css`
-- `src/input/InputManager.ts` — Gamepad HTML5 Standard (deadzone 0.15, curva exp) + Tastiera + impulsi menu.
-- `src/data/tracks.ts` — Tipi pista e definizione `CIRCUITO_SOLARE` (2 boost pad, scorciatoia erba finale).
-- `src/game/TrackMath.ts` — Campionamento Catmull-Rom (360 campioni), query superficie/guardrail/boost pad.
-- `src/game/TrackBuilder.ts` — Mesh procedurali asfalto, cordoli, guardrail, arco start, boost pad, alberi/tribune.
-- `src/game/KartPhysics.ts` — Fisica arcade 60Hz, off-road 55% (ignorato in boost), Hop/Drift + Mini-Turbo 3 livelli, respawn.
-- `src/render/KartMesh.ts` — Kart & pilota low-poly procedurali, ruote sterzanti/rotanti, fiamme scarico, blink.
-- `src/render/SceneManager.ts` — Camera follow dinamica (FOV boost, look-back, shake), luci, pool particelle drift/stallo.
-- `src/ui/Phase1Overlay.ts` — Badge Gamepad/Tastiera, countdown + Rocket Start/Stallo, tachimetro e stato drift.
-- `src/main.ts` — Loop fixed timestep (`1/60s`), state machine (`COUNTDOWN`/`RACING`/`PAUSED`).
+## File Creati / Aggiornati in Fase 2
+- `src/data/characters.ts` — 6 piloti (Volt, Pip, Kora, Nyx, Rex, Bram) con stats 1-5, perk e palette.
+- `src/game/AIController.ts` — Guida CPU su spline con look-ahead, sorpassi, attrazione monete, drift e rubber-banding (+8%/-5%).
+- `src/game/RaceManager.ts` — 27 Volt-Coins (respawn 8s), checkpoint a 4 settori anti-cheat, 3 giri, contromano, classifica 1°-6°.
+- `src/game/KartPhysics.ts` — Esteso con perk, griglia 2x3, Slipstream (12m/1.5s, 1.0s Nyx), urti pesati fra kart.
+- `src/ui/HUD.ts` — HUD completo (Box Oggetto pronto, giro, tempo, monete, posizione 1°/6, tachimetro, minimappa 2D Canvas, arrivo).
+- `src/main.ts`, `src/style.css` — Gara completa 6 piloti su Circuito Solare (rimosso `Phase1Overlay.ts`).
 
-## Note Tecniche per Fase 2
-- `KartState` espone già `stats`, `coins`, `sampleIndex`, `invulnerableTimer` pronti per Roster, CPU e HUD.
-- `TrackMath.samples` (0..359) è pronto per checkpoint/giri, AI look-ahead e minimappa 2D.
-- Prossimo step: **FASE 2** (Roster 6 piloti, `AIController` 5 CPU, giri/posizioni, monete, Slipstream, `HUD.ts` + minimappa).
+## Note Tecniche per Fase 3
+- `HUD.ts` ha già `.item-box` in alto a sinistra e `InputManager` espone `itemHeld` / `itemPressed` + `steer`/stick Y per lancio avanti/indietro.
+- `KartPhysics` espone `applyBoost`, `applyStall`, `loseCoins`, `invulnerableTimer` pronti per gli 8 oggetti.
+- Prossimo step: **FASE 3** (`src/data/items.ts`, `src/game/ItemSystem.ts` con casse rotanti, roulette, 8 oggetti, scudo posteriore).
