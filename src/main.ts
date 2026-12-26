@@ -11,6 +11,7 @@ import { RaceManager, type RacerEntry } from './game/RaceManager';
 import { ItemSystem } from './game/ItemSystem';
 import { KartMesh } from './render/KartMesh';
 import { SceneManager } from './render/SceneManager';
+import { SoundEngine } from './audio/SoundEngine';
 import { HUD } from './ui/HUD';
 import { Menus, getBestTime, saveBestTime, type GameMode, type StandingRow } from './ui/Menus';
 
@@ -23,6 +24,13 @@ const GP_POINTS = [15, 12, 10, 8, 6, 4] as const;
 
 const appEl = document.getElementById('app')!;
 const inputManager = new InputManager();
+const sound = new SoundEngine();
+window.addEventListener('pointerdown', () => sound.unlock(), { once: false });
+window.addEventListener('keydown', (e) => {
+  sound.unlock();
+  if (e.code === 'KeyM') sound.toggleMute();
+});
+
 const sceneManager = new SceneManager(appEl, TRACKS[0].theme);
 const worldGroup = new THREE.Group();
 sceneManager.scene.add(worldGroup);
@@ -50,11 +58,21 @@ let gpRaceIdx = 0;
 let gpPointsMap = new Map<string, number>();
 
 let countdownTimer = COUNTDOWN_DURATION;
+let lastCountdownDigit = 4;
 let accelTooEarly = false;
 let goBannerTimer = 0;
 let goBannerSub = '';
 let goBannerColor = '#22c55e';
 let menuOrbitAngle = 0;
+
+// Audio edge-detection trackers for player events
+let prevCoins = 0;
+let prevBoostTimer = 0;
+let prevSpinout = 0;
+let prevEmpFlash = 0;
+let prevRoulette = 0;
+let prevCharges = 0;
+let prevLap = 1;
 
 function clearWorld(): void {
   while (worldGroup.children.length > 0) {
@@ -121,13 +139,22 @@ function loadRace(mode: GameMode, charIdx: number, trackIdx: number): void {
 
   appState = 'COUNTDOWN';
   countdownTimer = COUNTDOWN_DURATION;
+  lastCountdownDigit = 4;
   accelTooEarly = false;
   goBannerTimer = 0;
   goBannerSub = '';
+  prevCoins = 0;
+  prevBoostTimer = 0;
+  prevSpinout = 0;
+  prevEmpFlash = 0;
+  prevRoulette = 0;
+  prevCharges = isTT ? 3 : 0;
+  prevLap = 1;
 }
 
 function finishRace(): void {
   appState = 'POST_RACE';
+  sound.playFinish(playerRacer.rank);
 
   if (currentMode === 'timetrial') {
     const time = playerRacer.finishTime;
@@ -161,9 +188,16 @@ let lastTime = performance.now();
 
 function stepFixed(dt: number): void {
   const input = inputManager.poll();
+  if (input.menuConfirm || input.accelerate > 0.2 || input.driftPressed) {
+    sound.unlock();
+  }
 
   // Menu / Pause / Post-race navigation
   if (appState === 'MENU' || appState === 'PAUSED' || (appState === 'POST_RACE' && menus.screen !== 'none')) {
+    sound.updateContinuous(dt, null, false, false, false, false);
+    if (input.menuUp || input.menuDown || input.menuLeft || input.menuRight) sound.playMenuClick(false);
+    if (input.menuConfirm) sound.playMenuClick(true);
+
     const action = menus.update(input);
     if (action) {
       if (action.type === 'start_race') {
@@ -185,7 +219,6 @@ function stepFixed(dt: number): void {
     }
 
     if (appState === 'MENU') {
-      // Gentle scenic camera orbit over Circuito Solare behind the main menu
       menuOrbitAngle += dt * 0.16;
       sceneManager.camera.position.set(
         95 + Math.cos(menuOrbitAngle) * 165,
@@ -219,6 +252,7 @@ function stepFixed(dt: number): void {
   if (input.pausePressed && appState === 'RACING') {
     appState = 'PAUSED';
     menus.show('pause');
+    sound.playMenuClick(false);
     return;
   }
 
@@ -234,18 +268,24 @@ function stepFixed(dt: number): void {
 
     if (countdownTimer > 0) {
       const digit = Math.ceil(countdownTimer);
+      if (digit < lastCountdownDigit) {
+        lastCountdownDigit = digit;
+        sound.playCountdown(false);
+      }
       bannerText = String(digit);
       bannerColor = digit === 1 ? '#facc15' : '#f8fafc';
       bannerSub = accelTooEarly ? 'Troppo presto!' : digit === 1 ? 'Accelera ORA!' : TRACKS[currentTrackIdx].name;
     } else {
       appState = 'RACING';
       goBannerTimer = 1.1;
+      sound.playCountdown(true);
       if (input.accelerate > 0.35 && !accelTooEarly) {
         playerRacer.physics.applyBoost(1.2, 1.3, 'rocket');
         goBannerSub = 'ROCKET START!';
         goBannerColor = '#38bdf8';
       } else if (input.accelerate > 0.35 && accelTooEarly) {
         playerRacer.physics.applyStall(1.0);
+        sound.playHit();
         goBannerSub = 'STALLO MOTORE!';
         goBannerColor = '#ef4444';
       } else {
@@ -270,6 +310,9 @@ function stepFixed(dt: number): void {
   for (let i = 0; i < raceManager.racers.length; i++) {
     const r = raceManager.racers[i];
     if (r.isPlayer && !r.finished) {
+      if (input.driftPressed && r.physics.state.hopY <= 0.001 && r.physics.state.speed > 8 && canMove) {
+        sound.playHop();
+      }
       r.physics.step(dt, input, trackMath, canMove, 1.0);
     } else {
       const ai = aiControllers.get(r.id) ?? new AIController(0);
@@ -296,6 +339,39 @@ function stepFixed(dt: number): void {
 
   itemSystem.step(dt, raceManager.racers, input, trackMath, canMove);
   raceManager.step(dt, trackMath, canMove);
+
+  // Trigger procedural SFX for player state transitions
+  const pst = playerRacer.physics.state;
+  const pSlot = itemSystem.slots.get(playerRacer.id);
+  if (pst.driftLevelJustUp !== 0) sound.playDriftTier(pst.driftLevelJustUp);
+  if (pst.boostTimer > prevBoostTimer + 0.1) sound.playBoost(pst.boostKind === 'mini3' || pst.boostKind === 'nitro' || pst.boostKind === 'rocket');
+  if (pst.coins > prevCoins) sound.playCoin();
+  if (pst.spinoutTimer > prevSpinout + 0.1) sound.playHit();
+  if (itemSystem.empFlashTimer > prevEmpFlash + 0.1) sound.playEmp();
+  if (pSlot) {
+    if (prevRoulette > 0 && pSlot.rouletteTimer <= 0 && pSlot.heldItem) sound.playItemReady();
+    if (pSlot.charges < prevCharges) sound.playItemThrow();
+    prevRoulette = pSlot.rouletteTimer;
+    prevCharges = pSlot.charges;
+  }
+  if (playerRacer.lap > prevLap) {
+    if (playerRacer.lap === raceManager.totalLaps) sound.playFinalLap();
+    else sound.playCountdown(true);
+    prevLap = playerRacer.lap;
+  }
+  prevCoins = pst.coins;
+  prevBoostTimer = pst.boostTimer;
+  prevSpinout = pst.spinoutTimer;
+  prevEmpFlash = itemSystem.empFlashTimer;
+
+  sound.updateContinuous(
+    dt,
+    pst,
+    appState === 'RACING' || appState === 'COUNTDOWN',
+    playerRacer.lap >= raceManager.totalLaps,
+    Boolean(pSlot && pSlot.rouletteTimer > 0),
+    itemSystem.incomingThreat !== 'none',
+  );
 
   if (playerRacer.finished && appState === 'RACING') {
     finishRace();

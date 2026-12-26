@@ -137,6 +137,28 @@ export class SceneManager {
       }
     }
 
+    // Emit exhaust boost & Hyper Star rainbow trail particles
+    if ((state.boostTimer > 0 || state.starTimer > 0) && state.respawnTimer <= 0 && Math.random() < 0.85) {
+      const sin = Math.sin(state.moveYaw);
+      const cos = Math.cos(state.moveYaw);
+      const pos = new THREE.Vector3(
+        state.position.x + sin * 1.65 + (Math.random() - 0.5) * 0.7,
+        state.position.y + 0.45 + Math.random() * 0.2,
+        state.position.z + cos * 1.65 + (Math.random() - 0.5) * 0.7,
+      );
+      const vel = new THREE.Vector3(sin * 9 + (Math.random() - 0.5) * 3, 1.2 + Math.random() * 1.8, cos * 9 + (Math.random() - 0.5) * 3);
+      const rainbow = [0xef4444, 0xfacc15, 0x22c55e, 0x38bdf8, 0xe879f9];
+      const col =
+        state.starTimer > 0
+          ? rainbow[Math.floor(Math.random() * rainbow.length)]
+          : state.boostKind === 'mini3'
+            ? 0xe879f9
+            : state.boostKind === 'mini2'
+              ? 0xf97316
+              : 0x38bdf8;
+      this.spawnParticle(pos, vel, col, 0.28, 1.35);
+    }
+
     // Emit dark smoke during engine stall
     if (state.stallTimer > 0 && Math.random() < 0.7) {
       const sin = Math.sin(state.yaw);
