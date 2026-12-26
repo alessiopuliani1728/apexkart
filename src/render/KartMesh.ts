@@ -21,6 +21,8 @@ export class KartMesh {
   private readonly driverHead: THREE.Group;
   private readonly flameLeft: THREE.Mesh;
   private readonly flameRight: THREE.Mesh;
+  private readonly sparkGlowLeft: THREE.Mesh;
+  private readonly sparkGlowRight: THREE.Mesh;
   private wheelSpin = 0;
 
   constructor(palette: KartPalette = DEFAULT_PALETTE) {
@@ -67,7 +69,7 @@ export class KartMesh {
     // Dual exhaust pipes + boost flames
     const pipeGeo = new THREE.CylinderGeometry(0.11, 0.13, 0.55, 8);
     pipeGeo.rotateX(Math.PI / 2);
-    const flameGeo = new THREE.ConeGeometry(0.16, 0.9, 6);
+    const flameGeo = new THREE.ConeGeometry(0.18, 1.05, 6);
     flameGeo.rotateX(Math.PI / 2);
     const flameMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
 
@@ -78,12 +80,28 @@ export class KartMesh {
     this.bodyGroup.add(leftPipe, rightPipe);
 
     this.flameLeft = new THREE.Mesh(flameGeo, flameMat);
-    this.flameLeft.position.set(-0.38, 0.56, 1.95);
+    this.flameLeft.position.set(-0.38, 0.56, 2.02);
     this.flameLeft.visible = false;
     this.flameRight = new THREE.Mesh(flameGeo, flameMat.clone());
-    this.flameRight.position.set(0.38, 0.56, 1.95);
+    this.flameRight.position.set(0.38, 0.56, 2.02);
     this.flameRight.visible = false;
     this.bodyGroup.add(this.flameLeft, this.flameRight);
+
+    // Rear tire drift charge glow halos (MK8D blue / orange / purple indicator)
+    const glowGeo = new THREE.OctahedronGeometry(0.38, 0);
+    this.sparkGlowLeft = new THREE.Mesh(
+      glowGeo,
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.85 }),
+    );
+    this.sparkGlowLeft.position.set(-1.02, 0.26, 1.15);
+    this.sparkGlowLeft.visible = false;
+    this.sparkGlowRight = new THREE.Mesh(
+      glowGeo,
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.85 }),
+    );
+    this.sparkGlowRight.position.set(1.02, 0.26, 1.15);
+    this.sparkGlowRight.visible = false;
+    this.bodyGroup.add(this.sparkGlowLeft, this.sparkGlowRight);
 
     // Stylized low-poly driver
     const torso = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.65, 0.5), primaryMat);
@@ -139,13 +157,21 @@ export class KartMesh {
     this.root.position.copy(state.position);
     this.root.rotation.y = state.yaw;
 
-    // Spinout visual rotation or drift slip angle + airborne Trick flip
+    // Spinout visual rotation or deep MK8D drift slip angle
     if (state.spinoutTimer > 0) {
       this.bodyGroup.rotation.y += dt * 15;
     } else {
       this.bodyGroup.rotation.y = state.visualYawOffset;
     }
-    this.bodyGroup.rotation.x = state.trickSpin;
+
+    // Airborne Trick flip OR subtle MK8D hop/boost nose pitch
+    if (state.trickSpin > 0.01) {
+      this.bodyGroup.rotation.x = state.trickSpin;
+    } else {
+      const targetPitch =
+        state.hopY > 0.02 ? 0.14 : state.boostTimer > 0 ? 0.075 : 0;
+      this.bodyGroup.rotation.x = THREE.MathUtils.lerp(this.bodyGroup.rotation.x, targetPitch, dt * 14);
+    }
 
     // EMP shrink scale (0.65x) vs normal (1.0x)
     const targetScale = state.empTimer > 0 ? 0.65 : 1.0;
@@ -165,10 +191,11 @@ export class KartMesh {
       }
     });
 
-    // Slight body roll in turns & stall vibration
-    const targetRoll = -state.steerVisual * 0.08;
-    this.bodyGroup.rotation.z = THREE.MathUtils.lerp(this.bodyGroup.rotation.z, targetRoll, dt * 10);
-    this.driverHead.rotation.y = -state.steerVisual * 0.35;
+    // Dynamic body roll (deeper lean while drifting)
+    const driftRoll = state.driftDir !== 0 ? -state.driftDir * 0.11 : 0;
+    const targetRoll = -state.steerVisual * 0.08 + driftRoll;
+    this.bodyGroup.rotation.z = THREE.MathUtils.lerp(this.bodyGroup.rotation.z, targetRoll, dt * 12);
+    this.driverHead.rotation.y = -state.steerVisual * 0.42;
 
     if (state.stallTimer > 0) {
       this.bodyGroup.position.x = (Math.random() - 0.5) * 0.1;
@@ -176,9 +203,26 @@ export class KartMesh {
       this.bodyGroup.position.x = 0;
     }
 
+    // Rear tire glowing charge orbs during drift (level 1 Blue, 2 Orange, 3 Purple/Pink)
+    const showGlow = state.driftDir !== 0 && state.driftLevel > 0 && state.respawnTimer <= 0;
+    this.sparkGlowLeft.visible = showGlow;
+    this.sparkGlowRight.visible = showGlow;
+    if (showGlow) {
+      const colors = [0xffffff, 0x38bdf8, 0xf97316, 0xe879f9];
+      const baseScales = [0.5, 0.9, 1.25, 1.65];
+      const col = colors[state.driftLevel];
+      const pulse = baseScales[state.driftLevel] * (0.85 + Math.random() * 0.4);
+      (this.sparkGlowLeft.material as THREE.MeshBasicMaterial).color.setHex(col);
+      (this.sparkGlowRight.material as THREE.MeshBasicMaterial).color.setHex(col);
+      this.sparkGlowLeft.scale.setScalar(pulse);
+      this.sparkGlowRight.scale.setScalar(pulse);
+      this.sparkGlowLeft.rotation.y += dt * 16;
+      this.sparkGlowRight.rotation.y -= dt * 16;
+    }
+
     // Steer front wheels and spin all wheels
     for (const p of this.frontWheelPivots) {
-      p.rotation.y = -state.steerVisual * 0.42;
+      p.rotation.y = -state.steerVisual * 0.45;
     }
     this.wheelSpin -= state.speed * dt * 2.4;
     for (const w of this.wheelMeshes) {
@@ -190,15 +234,15 @@ export class KartMesh {
     this.flameLeft.visible = boosting;
     this.flameRight.visible = boosting;
     if (boosting) {
-      const pulse = 0.85 + Math.random() * 0.5;
-      this.flameLeft.scale.set(1, 1, pulse);
-      this.flameRight.scale.set(1, 1, pulse);
+      const pulse = 0.95 + Math.random() * 0.65;
+      this.flameLeft.scale.set(1.1, 1.1, pulse);
+      this.flameRight.scale.set(1.1, 1.1, pulse);
       const color = starActive
         ? 0xfacc15
         : state.boostKind === 'mini3'
-          ? 0xc084fc
+          ? 0xe879f9
           : state.boostKind === 'mini2'
-            ? 0xfb923c
+            ? 0xf97316
             : 0x38bdf8;
       (this.flameLeft.material as THREE.MeshBasicMaterial).color.setHex(color);
       (this.flameRight.material as THREE.MeshBasicMaterial).color.setHex(color);

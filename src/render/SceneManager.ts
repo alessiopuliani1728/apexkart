@@ -101,24 +101,38 @@ export class SceneManager {
   }
 
   public updateEffects(state: KartState, dt: number): void {
-    // Emit drift sparks under rear wheels
+    // Emit bright MK8D drift sparks under rear wheels + big burst when tier upgrades
     if (state.driftDir !== 0 && state.respawnTimer <= 0) {
-      const sparkColors = [0xe2e8f0, 0x38bdf8, 0xf97316, 0xc084fc];
+      const sparkColors = [0xe2e8f0, 0x38bdf8, 0xf97316, 0xe879f9];
       const color = sparkColors[state.driftLevel];
       const sin = Math.sin(state.yaw);
       const cos = Math.cos(state.yaw);
 
-      for (const side of [-0.95, 0.95]) {
-        if (Math.random() > 0.65) continue;
-        const wx = state.position.x + cos * side + sin * 0.9;
-        const wz = state.position.z - sin * side + cos * 0.9;
-        const pos = new THREE.Vector3(wx, state.position.y + 0.18, wz);
-        const vel = new THREE.Vector3(
-          (Math.random() - 0.5) * 4 + sin * 5,
-          1.8 + Math.random() * 2.5,
-          (Math.random() - 0.5) * 4 + cos * 5,
-        );
-        this.spawnParticle(pos, vel, color, 0.26, state.driftLevel > 0 ? 1.2 : 0.75);
+      const burstCount = state.driftLevelJustUp > 0 ? 10 : 0;
+      for (const side of [-0.98, 0.98]) {
+        const wx = state.position.x + cos * side + sin * 0.95;
+        const wz = state.position.z - sin * side + cos * 0.95;
+
+        // Continuous sparks (denser & bigger at higher Mini-Turbo levels)
+        const rate = state.driftLevel === 0 ? 0.55 : state.driftLevel === 1 ? 0.85 : 1.0;
+        if (Math.random() <= rate) {
+          const pos = new THREE.Vector3(wx, state.position.y + 0.2, wz);
+          const vel = new THREE.Vector3(
+            (Math.random() - 0.5) * 5 + sin * 7,
+            2.2 + Math.random() * 3.0,
+            (Math.random() - 0.5) * 5 + cos * 7,
+          );
+          const scale = state.driftLevel === 0 ? 0.85 : 1.15 + state.driftLevel * 0.35;
+          this.spawnParticle(pos, vel, color, 0.3, scale);
+        }
+
+        // Tier-up flash burst (Blue / Orange / Purple)
+        for (let b = 0; b < burstCount / 2; b++) {
+          const pos = new THREE.Vector3(wx, state.position.y + 0.3, wz);
+          const angle = Math.random() * Math.PI * 2;
+          const vel = new THREE.Vector3(Math.cos(angle) * 7, 3.5 + Math.random() * 3, Math.sin(angle) * 7);
+          this.spawnParticle(pos, vel, color, 0.38, 2.0);
+        }
       }
     }
 

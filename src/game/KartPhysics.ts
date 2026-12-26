@@ -35,8 +35,10 @@ export interface KartState {
   trickPerformed: boolean;
   trickSpin: number;
   driftDir: -1 | 0 | 1;
-  driftCharge: number;
+  driftCharge: number; // MK8D units (0..840+)
   driftLevel: 0 | 1 | 2 | 3;
+  driftLevelJustUp: 0 | 1 | 2 | 3; // set for 1 frame on tier upgrade for spark burst
+  driftGraceTimer: number; // allows steering slightly after hop press to lock drift
   visualYawOffset: number;
   boostTimer: number;
   boostMult: number;
@@ -64,12 +66,15 @@ const BRAKE_DECEL = 48;
 const COAST_DECEL = 16;
 const REVERSE_MAX = -13;
 const OFFROAD_SPEED_MULT = 0.55;
-const HOP_IMPULSE = 6.2;
-const GRAVITY = 26;
+// Crisp Mario Kart 8 Deluxe hop (~0.23s airtime)
+const HOP_IMPULSE = 5.2;
+const GRAVITY = 42;
+const RAMP_GRAVITY = 28;
 
-const DRIFT_THRESHOLDS = [0.8, 1.8, 3.2] as const;
-const MINI_TURBO_DURATION = [0.6, 1.2, 2.0] as const;
-const MINI_TURBO_MULT = [1.22, 1.30, 1.38] as const;
+// Authentic MK8D Mini-Turbo unit thresholds (at 60Hz: 5 units/frame inward, 2 units/frame wide/neutral)
+const DRIFT_THRESHOLDS = [210, 480, 840] as const;
+const MINI_TURBO_DURATION = [0.65, 1.55, 2.50] as const;
+const MINI_TURBO_MULT = [1.24, 1.32, 1.40] as const;
 
 export class KartPhysics {
   public readonly state: KartState;
@@ -96,6 +101,8 @@ export class KartPhysics {
       driftDir: 0,
       driftCharge: 0,
       driftLevel: 0,
+      driftLevelJustUp: 0,
+      driftGraceTimer: 0,
       visualYawOffset: 0,
       boostTimer: 0,
       boostMult: 1,
@@ -146,6 +153,8 @@ export class KartPhysics {
     s.driftDir = 0;
     s.driftCharge = 0;
     s.driftLevel = 0;
+    s.driftLevelJustUp = 0;
+    s.driftGraceTimer = 0;
     s.visualYawOffset = 0;
     s.boostTimer = 0;
     s.boostMult = 1;
@@ -176,7 +185,8 @@ export class KartPhysics {
       s.boostKind = kind;
     }
     s.boostTimer = Math.max(s.boostTimer, finalDur);
-    s.speed = Math.max(s.speed, BASE_MAX_SPEED * Math.min(mult, 1.18));
+    // Instant Mario Kart boost surge on release
+    s.speed = Math.max(s.speed, BASE_MAX_SPEED * Math.min(mult, 1.32));
   }
 
   public loseCoins(): void {
@@ -232,6 +242,7 @@ export class KartPhysics {
     speedScale = 1.0,
   ): void {
     const s = this.state;
+    s.driftLevelJustUp = 0;
     s.cameraShake = Math.max(0, s.cameraShake - dt * 3.5);
     if (s.invulnerableTimer > 0) s.invulnerableTimer = Math.max(0, s.invulnerableTimer - dt);
     if (this.boostPadCooldown > 0) this.boostPadCooldown = Math.max(0, this.boostPadCooldown - dt);
@@ -342,14 +353,23 @@ export class KartPhysics {
     const manMult = 0.92 + (s.stats.man - 1) * 0.05;
 
     if (s.driftDir !== 0) {
-      const inward = input.steer * s.driftDir;
-      const driftTurnRate = 1.62 * manMult * (1.0 + 0.52 * inward);
+      // MK8D drift steering: full counter-steer widens almost straight (0.22x), full inward carves tight (1.78x)
+      const inward = input.steer * s.driftDir; // -1 counter-steer .. +1 full inward
+      const turnMult = 1.0 + 0.78 * inward;
+      const brakeTighten = input.brake > 0.15 ? 1.18 : 1.0;
+      if (input.brake > 0.15 && input.accelerate > 0.05) {
+        s.speed = Math.max(16, s.speed - 14 * input.brake * dt);
+      }
+      const driftTurnRate = 1.48 * manMult * turnMult * brakeTighten;
       s.yaw -= s.driftDir * driftTurnRate * speedFactor * dt;
-      s.visualYawOffset = THREE.MathUtils.lerp(s.visualYawOffset, -s.driftDir * 0.28, dt * 10);
+      const targetSlip = -s.driftDir * (0.34 + 0.14 * inward);
+      s.visualYawOffset = THREE.MathUtils.lerp(s.visualYawOffset, targetSlip, dt * 12);
     } else {
       const normalTurnRate = 2.05 * manMult;
       s.yaw -= input.steer * normalTurnRate * speedFactor * reverseSign * dt;
-      s.visualYawOffset = THREE.MathUtils.lerp(s.visualYawOffset, 0, dt * 10);
+      // Pre-lean slightly during hop if steering
+      const hopLean = s.hopY > 0.02 ? -input.steer * 0.22 : 0;
+      s.visualYawOffset = THREE.MathUtils.lerp(s.visualYawOffset, hopLean, dt * 12);
     }
     s.steerVisual = THREE.MathUtils.lerp(s.steerVisual, input.steer, dt * 12);
 
@@ -531,13 +551,20 @@ export class KartPhysics {
       }
     }
 
-    if (input.driftPressed && s.hopY <= 0.001 && s.speed > 10) {
+    // Crisp Mario Kart hop on pressing A / RB / Space
+    if (input.driftPressed && s.hopY <= 0.001 && s.speed > 8) {
       s.hopVelY = HOP_IMPULSE;
+      s.driftGraceTimer = 0.30;
+    }
+
+    if (s.driftGraceTimer > 0) {
+      s.driftGraceTimer = Math.max(0, s.driftGraceTimer - dt);
     }
 
     if (s.hopY > 0 || s.hopVelY > 0) {
       s.hopY += s.hopVelY * dt;
-      s.hopVelY -= GRAVITY * dt;
+      const grav = s.airborneFromRamp ? RAMP_GRAVITY : GRAVITY;
+      s.hopVelY -= grav * dt;
       if (s.airborneFromRamp && s.trickPerformed) {
         s.trickSpin = Math.min(Math.PI * 2, s.trickSpin + dt * 11.5);
       }
@@ -552,19 +579,27 @@ export class KartPhysics {
         s.trickPerformed = false;
         s.trickSpin = 0;
 
-        if (input.driftHeld && Math.abs(input.steer) > 0.18 && s.speed > 14) {
+        if (input.driftHeld && Math.abs(input.steer) > 0.12 && s.speed > 10) {
           s.driftDir = input.steer > 0 ? 1 : -1;
           s.driftCharge = 0;
           s.driftLevel = 0;
+          s.driftGraceTimer = 0;
         }
       }
+    } else if (s.driftDir === 0 && s.driftGraceTimer > 0 && input.driftHeld && Math.abs(input.steer) > 0.14 && s.speed > 10) {
+      // Grace window: pressing A slightly before tilting the stick still locks cleanly into drift
+      s.driftDir = input.steer > 0 ? 1 : -1;
+      s.driftCharge = 0;
+      s.driftLevel = 0;
+      s.driftGraceTimer = 0;
     }
 
     if (s.driftDir !== 0) {
-      if (!input.driftHeld || s.speed < 12) {
+      if (!input.driftHeld || s.speed < 10) {
+        // Release Mini-Turbo boost immediately upon letting go of A / Drift
         if (s.driftLevel > 0) {
           const idx = s.driftLevel - 1;
-          const mtbBonus = 0.92 + (s.stats.mtb - 1) * 0.04;
+          const mtbBonus = 0.90 + (s.stats.mtb - 1) * 0.05;
           const kinds: BoostKind[] = ['mini1', 'mini2', 'mini3'];
           this.applyBoost(MINI_TURBO_DURATION[idx] * mtbBonus, MINI_TURBO_MULT[idx], kinds[idx]);
         }
@@ -572,15 +607,22 @@ export class KartPhysics {
         s.driftCharge = 0;
         s.driftLevel = 0;
       } else {
+        // Authentic MK8D charge counter: 5 units/frame (300/s) when steering inward >= 0.45, else 2 units/frame (120/s)
         const inward = input.steer * s.driftDir;
+        const baseUnitsPerSec = inward >= 0.45 ? 300 : 120;
+        const mtbChargeMult = 0.90 + (s.stats.mtb - 1) * 0.05;
         const quickDriftMult = s.perkId === 'quickDrift' ? 1.15 : 1.0;
-        const chargeRate = (1.0 + 0.35 * Math.max(0, inward) - 0.25 * Math.max(0, -inward)) * quickDriftMult;
-        s.driftCharge += dt * chargeRate;
+        s.driftCharge += dt * baseUnitsPerSec * mtbChargeMult * quickDriftMult;
 
+        const prevLevel = s.driftLevel;
         if (s.driftCharge >= DRIFT_THRESHOLDS[2]) s.driftLevel = 3;
         else if (s.driftCharge >= DRIFT_THRESHOLDS[1]) s.driftLevel = 2;
         else if (s.driftCharge >= DRIFT_THRESHOLDS[0]) s.driftLevel = 1;
         else s.driftLevel = 0;
+
+        if (s.driftLevel > prevLevel) {
+          s.driftLevelJustUp = s.driftLevel;
+        }
       }
     }
   }

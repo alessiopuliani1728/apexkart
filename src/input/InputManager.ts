@@ -149,12 +149,12 @@ export class InputManager {
       const dpadSteer = (dpadRight ? 1 : 0) - (dpadLeft ? 1 : 0);
       gpSteer = Math.abs(stickX) > 0 ? stickX : dpadSteer;
 
-      // RT/R2 (btn 7) analog or A/Cross (btn 0)
-      gpAccel = Math.max(this.btnVal(gp, 7), this.btnDown(gp, 0) ? 1 : 0);
-      // LT/L2 (btn 6) analog or B/Circle (btn 1)
+      // RT/R2 (btn 7) analog accelerate
+      gpAccel = this.btnVal(gp, 7);
+      // LT/L2 (btn 6) analog or B/Circle (btn 1) brake/reverse
       gpBrake = Math.max(this.btnVal(gp, 6), this.btnDown(gp, 1) ? 1 : 0);
-      // RB/R1 (btn 5)
-      gpDrift = this.btnDown(gp, 5);
+      // A/Cross (btn 0) primary or RB/R1 (btn 5) secondary Hop / Drift / Trick
+      gpDrift = this.btnDown(gp, 0) || this.btnDown(gp, 5);
       // LB/L1 (btn 4) or X/Square (btn 2)
       gpItem = this.btnDown(gp, 4) || this.btnDown(gp, 2);
       // Y/Triangle (btn 3)
