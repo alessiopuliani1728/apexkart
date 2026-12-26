@@ -11,6 +11,8 @@ const NEUTRAL_INPUT: InputState = {
   driftPressed: false,
   itemHeld: false,
   itemPressed: false,
+  itemReleased: false,
+  itemDir: 0,
   lookBack: false,
   pausePressed: false,
   restartPressed: false,
@@ -28,6 +30,10 @@ const NEUTRAL_INPUT: InputState = {
 export interface CoinTarget {
   position: THREE.Vector3;
   active: boolean;
+}
+
+export interface HazardTarget {
+  position: THREE.Vector3;
 }
 
 export class AIController {
@@ -53,6 +59,7 @@ export class AIController {
     coins: CoinTarget[],
     playerProgressMeters: number,
     selfProgressMeters: number,
+    hazards: HazardTarget[] = [],
   ): { input: InputState; rubberBandMult: number } {
     this.laneTimer -= dt;
     if (this.laneTimer <= 0) {
@@ -82,6 +89,22 @@ export class AIController {
         if (forwardDot > 2) {
           const rightDot = dx * -fwdZ + dz * fwdX;
           lane = THREE.MathUtils.clamp(lane + (rightDot >= 0 ? -3.4 : 3.4), -maxLane, maxLane);
+          break;
+        }
+      }
+    }
+
+    // Avoid visible Slick Oil hazards ahead
+    for (let i = 0; i < hazards.length; i++) {
+      const h = hazards[i];
+      const dx = h.position.x - self.position.x;
+      const dz = h.position.z - self.position.z;
+      if (dx * dx + dz * dz < 225) {
+        const fwdX = -Math.sin(self.yaw);
+        const fwdZ = -Math.cos(self.yaw);
+        if (dx * fwdX + dz * fwdZ > 1.5) {
+          const rightDot = dx * -fwdZ + dz * fwdX;
+          lane = THREE.MathUtils.clamp(lane + (rightDot >= 0 ? -4.2 : 4.2), -maxLane, maxLane);
           break;
         }
       }

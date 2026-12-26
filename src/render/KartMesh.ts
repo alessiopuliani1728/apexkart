@@ -138,7 +138,31 @@ export class KartMesh {
   public sync(state: KartState, dt: number): void {
     this.root.position.copy(state.position);
     this.root.rotation.y = state.yaw;
-    this.bodyGroup.rotation.y = state.visualYawOffset;
+
+    // Spinout visual rotation or drift slip angle
+    if (state.spinoutTimer > 0) {
+      this.bodyGroup.rotation.y += dt * 15;
+    } else {
+      this.bodyGroup.rotation.y = state.visualYawOffset;
+    }
+
+    // EMP shrink scale (0.65x) vs normal (1.0x)
+    const targetScale = state.empTimer > 0 ? 0.65 : 1.0;
+    const curScale = this.root.scale.x;
+    this.root.scale.setScalar(THREE.MathUtils.lerp(curScale, targetScale, Math.min(1, dt * 10)));
+
+    // Hyper Star rainbow glow on kart materials
+    const starActive = state.starTimer > 0;
+    const rainbowHue = (performance.now() * 0.0025) % 1;
+    this.bodyGroup.traverse((obj) => {
+      if (obj instanceof THREE.Mesh && obj.material instanceof THREE.MeshLambertMaterial) {
+        if (starActive) {
+          obj.material.emissive.setHSL(rainbowHue, 1, 0.42);
+        } else if (obj.material.emissive.getHex() !== 0) {
+          obj.material.emissive.setHex(0x000000);
+        }
+      }
+    });
 
     // Slight body roll in turns & stall vibration
     const targetRoll = -state.steerVisual * 0.08;
@@ -161,15 +185,20 @@ export class KartMesh {
     }
 
     // Exhaust boost flames
-    const boosting = state.boostTimer > 0;
+    const boosting = state.boostTimer > 0 || starActive;
     this.flameLeft.visible = boosting;
     this.flameRight.visible = boosting;
     if (boosting) {
       const pulse = 0.85 + Math.random() * 0.5;
       this.flameLeft.scale.set(1, 1, pulse);
       this.flameRight.scale.set(1, 1, pulse);
-      const color =
-        state.boostKind === 'mini3' ? 0xc084fc : state.boostKind === 'mini2' ? 0xfb923c : 0x38bdf8;
+      const color = starActive
+        ? 0xfacc15
+        : state.boostKind === 'mini3'
+          ? 0xc084fc
+          : state.boostKind === 'mini2'
+            ? 0xfb923c
+            : 0x38bdf8;
       (this.flameLeft.material as THREE.MeshBasicMaterial).color.setHex(color);
       (this.flameRight.material as THREE.MeshBasicMaterial).color.setHex(color);
     }
@@ -177,7 +206,7 @@ export class KartMesh {
     // Blinking visibility during respawn / invulnerability
     if (state.respawnTimer > 0) {
       this.root.visible = Math.floor(state.respawnTimer * 12) % 2 === 0;
-    } else if (state.invulnerableTimer > 0) {
+    } else if (state.invulnerableTimer > 0 && !starActive) {
       this.root.visible = Math.floor(state.invulnerableTimer * 16) % 2 === 0;
     } else {
       this.root.visible = true;

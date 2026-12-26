@@ -1,4 +1,6 @@
+import { ITEMS } from '../data/items';
 import type { InputState } from '../input/InputManager';
+import type { ItemSystem } from '../game/ItemSystem';
 import type { RaceManager, RacerEntry } from '../game/RaceManager';
 import type { TrackMath } from '../game/TrackMath';
 
@@ -19,6 +21,12 @@ function formatTime(sec: number): string {
 
 export class HUD {
   private readonly root: HTMLDivElement;
+  private readonly itemBoxEl: HTMLDivElement;
+  private readonly itemIconEl: HTMLSpanElement;
+  private readonly itemNameEl: HTMLDivElement;
+  private readonly itemChargesEl: HTMLSpanElement;
+  private readonly threatEl: HTMLDivElement;
+  private readonly empFlashEl: HTMLDivElement;
   private readonly badgeEl: HTMLDivElement;
   private readonly badgeTextEl: HTMLSpanElement;
   private readonly lapEl: HTMLSpanElement;
@@ -43,9 +51,14 @@ export class HUD {
     this.root.className = 'hud-overlay';
     this.root.innerHTML = `
       <div class="slipstream-lines" data-role="slip-lines"></div>
+      <div class="emp-flash" data-role="emp-flash"></div>
       <div class="hud-top-left">
-        <div class="item-box" title="Oggetto (Fase 3)">
-          <span class="item-placeholder">—</span>
+        <div class="item-wrap">
+          <div class="item-box" data-role="item-box">
+            <span class="item-icon" data-role="item-icon">—</span>
+            <span class="item-charges" data-role="item-charges"></span>
+          </div>
+          <div class="item-name" data-role="item-name"></div>
         </div>
         <div class="input-badge inline" data-role="badge">
           <span class="input-dot"></span>
@@ -69,6 +82,7 @@ export class HUD {
       </div>
 
       <div class="wrong-way" data-role="wrong-way">▲ CONTROMANO ▲</div>
+      <div class="threat-alert" data-role="threat">⚠ IN ARRIVO!</div>
 
       <div class="center-banner" data-role="banner">
         <div data-role="banner-main">3</div>
@@ -101,6 +115,12 @@ export class HUD {
     `;
     parent.appendChild(this.root);
 
+    this.itemBoxEl = this.root.querySelector('[data-role="item-box"]') as HTMLDivElement;
+    this.itemIconEl = this.root.querySelector('[data-role="item-icon"]') as HTMLSpanElement;
+    this.itemNameEl = this.root.querySelector('[data-role="item-name"]') as HTMLDivElement;
+    this.itemChargesEl = this.root.querySelector('[data-role="item-charges"]') as HTMLSpanElement;
+    this.threatEl = this.root.querySelector('[data-role="threat"]') as HTMLDivElement;
+    this.empFlashEl = this.root.querySelector('[data-role="emp-flash"]') as HTMLDivElement;
     this.badgeEl = this.root.querySelector('[data-role="badge"]') as HTMLDivElement;
     this.badgeTextEl = this.root.querySelector('[data-role="badge-text"]') as HTMLSpanElement;
     this.lapEl = this.root.querySelector('[data-role="lap"]') as HTMLSpanElement;
@@ -150,6 +170,7 @@ export class HUD {
   public update(
     player: RacerEntry,
     race: RaceManager,
+    items: ItemSystem,
     trackMath: TrackMath,
     input: InputState,
     bannerText: string,
@@ -167,8 +188,46 @@ export class HUD {
     this.rankEl.textContent = `${player.rank}°`;
     this.speedEl.textContent = String(Math.round(Math.abs(st.speed) * 3.6));
 
+    // Item Box (roulette / held item / shield / charges)
+    const slot = items.slots.get(player.id);
+    if (slot && slot.rouletteTimer > 0) {
+      const def = ITEMS[slot.rouletteDisplay];
+      this.itemBoxEl.classList.add('spinning');
+      this.itemBoxEl.style.borderColor = def.color;
+      this.itemIconEl.textContent = def.shortLabel;
+      this.itemIconEl.style.color = def.color;
+      this.itemChargesEl.textContent = '';
+      this.itemNameEl.textContent = '...';
+    } else if (slot && slot.heldItem) {
+      const def = ITEMS[slot.heldItem];
+      this.itemBoxEl.classList.remove('spinning');
+      this.itemBoxEl.style.borderColor = slot.shieldActive ? '#ffffff' : def.color;
+      this.itemIconEl.textContent = def.shortLabel;
+      this.itemIconEl.style.color = def.color;
+      this.itemChargesEl.textContent = slot.charges > 1 ? `x${slot.charges}` : '';
+      this.itemNameEl.textContent = slot.shieldActive ? `SCUDO (${def.name})` : def.name;
+    } else {
+      this.itemBoxEl.classList.remove('spinning');
+      this.itemBoxEl.style.borderColor = 'rgba(255, 255, 255, 0.28)';
+      this.itemIconEl.textContent = '—';
+      this.itemIconEl.style.color = 'rgba(255, 255, 255, 0.35)';
+      this.itemChargesEl.textContent = '';
+      this.itemNameEl.textContent = '';
+    }
+
+    // Incoming Homing Seeker / Apex Drone warning triangle
+    const hasThreat = items.incomingThreat !== 'none';
+    this.threatEl.classList.toggle('visible', hasThreat);
+    if (hasThreat) {
+      this.threatEl.textContent =
+        items.incomingThreat === 'drone' ? '⚠ APEX DRONE IN ARRIVO! ⚠' : '⚠ SEEKER IN ARRIVO! ⚠';
+    }
+
+    // EMP flash
+    this.empFlashEl.style.opacity = items.empFlashTimer > 0 ? String(items.empFlashTimer * 1.6) : '0';
+
     // Slipstream / Boost air lines
-    const airIntensity = st.boostTimer > 0 ? 0.85 : st.slipstreamProgress;
+    const airIntensity = st.boostTimer > 0 || st.starTimer > 0 ? 0.85 : st.slipstreamProgress;
     this.slipLinesEl.style.opacity = airIntensity > 0.08 ? String(airIntensity * 0.75) : '0';
 
     // Wrong-way indicator
@@ -178,22 +237,33 @@ export class HUD {
     if (st.respawnTimer > 0) {
       this.statusEl.textContent = 'RECUPERO...';
       this.statusEl.style.color = '#fbbf24';
+    } else if (st.starTimer > 0) {
+      this.statusEl.textContent = `HYPER STAR ${st.starTimer.toFixed(1)}s`;
+      this.statusEl.style.color = '#facc15';
+    } else if (st.empTimer > 0) {
+      this.statusEl.textContent = `EMP -35% (${st.empTimer.toFixed(1)}s)`;
+      this.statusEl.style.color = '#c084fc';
+    } else if (st.spinoutTimer > 0) {
+      this.statusEl.textContent = 'TESTACODA!';
+      this.statusEl.style.color = '#ef4444';
     } else if (st.stallTimer > 0) {
       this.statusEl.textContent = 'STALLO!';
       this.statusEl.style.color = '#ef4444';
     } else if (st.boostTimer > 0) {
       const label =
-        st.boostKind === 'slipstream'
-          ? 'SCIA TURBO!'
-          : st.boostKind === 'rocket'
-            ? 'ROCKET START!'
-            : st.boostKind === 'pad'
-              ? 'BOOST PAD!'
-              : st.boostKind === 'mini3'
-                ? 'ULTRA MINI-TURBO!'
-                : st.boostKind === 'mini2'
-                  ? 'SUPER MINI-TURBO!'
-                  : 'MINI-TURBO!';
+        st.boostKind === 'nitro'
+          ? 'NITRO TURBO!'
+          : st.boostKind === 'slipstream'
+            ? 'SCIA TURBO!'
+            : st.boostKind === 'rocket'
+              ? 'ROCKET START!'
+              : st.boostKind === 'pad'
+                ? 'BOOST PAD!'
+                : st.boostKind === 'mini3'
+                  ? 'ULTRA MINI-TURBO!'
+                  : st.boostKind === 'mini2'
+                    ? 'SUPER MINI-TURBO!'
+                    : 'MINI-TURBO!';
       this.statusEl.textContent = label;
       this.statusEl.style.color = st.boostKind === 'mini3' ? '#c084fc' : '#38bdf8';
     } else if (st.slipstreamProgress > 0.1) {

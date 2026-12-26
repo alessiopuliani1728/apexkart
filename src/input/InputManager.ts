@@ -8,6 +8,8 @@ export interface InputState {
   driftPressed: boolean;
   itemHeld: boolean;
   itemPressed: boolean;
+  itemReleased: boolean;
+  itemDir: -1 | 0 | 1; // -1 backward throw, +1 forward throw
   lookBack: boolean;
   pausePressed: boolean;
   restartPressed: boolean;
@@ -195,6 +197,13 @@ export class InputManager {
     const menuConfirmRaw = gpConfirm || this.keys.has('Enter') || this.keys.has('Space');
     const menuBackRaw = gpBack || this.keys.has('Escape') || this.keys.has('Backspace');
 
+    const itemDir: -1 | 0 | 1 =
+      gpDown || this.keys.has('KeyS') || this.keys.has('ArrowDown')
+        ? -1
+        : gpUp || this.keys.has('KeyQ') || this.keys.has('KeyF')
+          ? 1
+          : 0;
+
     const state: InputState = {
       steer,
       accelerate,
@@ -203,6 +212,8 @@ export class InputManager {
       driftPressed: driftHeld && !this.prevDrift,
       itemHeld,
       itemPressed: itemHeld && !this.prevItem,
+      itemReleased: !itemHeld && this.prevItem,
+      itemDir,
       lookBack,
       pausePressed: pauseHeld && !this.prevPause,
       restartPressed: kbRestart && !this.prevRestart,

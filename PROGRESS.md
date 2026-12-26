@@ -2,17 +2,17 @@
 
 ## Fasi Completate
 - **FASE 1** — Core Engine, Circuito Solare, Fisica Arcade/Drift, Gamepad + Tastiera, GitHub Pages CI.
-- **FASE 2** — Roster 6 Piloti, 5 CPU, Giri/Checkpoint, Monete, Slipstream, HUD + Minimappa 2D (`npm run build` OK).
+- **FASE 2** — Roster 6 Piloti, 5 CPU, Giri/Checkpoint, Monete, Slipstream, HUD + Minimappa 2D.
+- **FASE 3** — Sistema Oggetti Completo (8 oggetti, Item Box, Roulette, Scudo, Lanci, Alert) (`npm run build` OK).
 
-## File Creati / Aggiornati in Fase 2
-- `src/data/characters.ts` — 6 piloti (Volt, Pip, Kora, Nyx, Rex, Bram) con stats 1-5, perk e palette.
-- `src/game/AIController.ts` — Guida CPU su spline con look-ahead, sorpassi, attrazione monete, drift e rubber-banding (+8%/-5%).
-- `src/game/RaceManager.ts` — 27 Volt-Coins (respawn 8s), checkpoint a 4 settori anti-cheat, 3 giri, contromano, classifica 1°-6°.
-- `src/game/KartPhysics.ts` — Esteso con perk, griglia 2x3, Slipstream (12m/1.5s, 1.0s Nyx), urti pesati fra kart.
-- `src/ui/HUD.ts` — HUD completo (Box Oggetto pronto, giro, tempo, monete, posizione 1°/6, tachimetro, minimappa 2D Canvas, arrivo).
-- `src/main.ts`, `src/style.css` — Gara completa 6 piloti su Circuito Solare (rimosso `Phase1Overlay.ts`).
+## File Creati / Aggiornati in Fase 3
+- `src/data/items.ts` — Definizioni degli 8 oggetti e tabella probabilità esatta per posizione (1°, 2-3°, 4-5°, 6°).
+- `src/game/ItemEntities.ts` — Mesh procedurali 3D per Item Box (`?`), Slick Oil, Green Pulse, Homing Seeker, Apex Drone.
+- `src/game/ItemSystem.ts` — Casse rotanti (respawn 3s), roulette 1.5s accelerabile, scudo posteriore, lanci avanti/indietro, rimbalzi, ricerca su spline, esplosione AoE Apex Drone, EMP Storm, utilizzo CPU, alert in arrivo.
+- `src/game/KartPhysics.ts`, `src/render/KartMesh.ts` — Testacoda, Hyper Star (7s invincibile + arcobaleno + urti), EMP (4.5s -35% + shrink).
+- `src/input/InputManager.ts`, `src/game/AIController.ts`, `src/ui/HUD.ts`, `src/main.ts`, `src/style.css` — Integrazione completa.
 
-## Note Tecniche per Fase 3
-- `HUD.ts` ha già `.item-box` in alto a sinistra e `InputManager` espone `itemHeld` / `itemPressed` + `steer`/stick Y per lancio avanti/indietro.
-- `KartPhysics` espone `applyBoost`, `applyStall`, `loseCoins`, `invulnerableTimer` pronti per gli 8 oggetti.
-- Prossimo step: **FASE 3** (`src/data/items.ts`, `src/game/ItemSystem.ts` con casse rotanti, roulette, 8 oggetti, scudo posteriore).
+## Note Tecniche per Fase 4
+- `TrackDefinition` in `tracks.ts` va esteso con le altre 3 piste (`Canyon Polvere`, `Neon Docks`, `Skyway Apex`) e `ramps` per Trick Boost.
+- `InputManager` espone già `menuUp/Down/Left/Right/Confirm/Back` pronti per `src/ui/Menus.ts` 100% navigabile da Gamepad.
+- Prossimo step: **FASE 4** (3 nuove piste, Rampe Trick, Menu completo GP/Corsa Singola/Time Trial `localStorage`, Pausa, Podio).

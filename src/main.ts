@@ -7,6 +7,7 @@ import { TrackBuilder } from './game/TrackBuilder';
 import { KartPhysics } from './game/KartPhysics';
 import { AIController } from './game/AIController';
 import { RaceManager, type RacerEntry } from './game/RaceManager';
+import { ItemSystem } from './game/ItemSystem';
 import { KartMesh } from './render/KartMesh';
 import { SceneManager } from './render/SceneManager';
 import { HUD } from './ui/HUD';
@@ -27,6 +28,9 @@ sceneManager.scene.add(builtTrack.group);
 const raceManager = new RaceManager(trackMath);
 sceneManager.scene.add(raceManager.coinGroup);
 
+const itemSystem = new ItemSystem(trackMath);
+sceneManager.scene.add(itemSystem.group);
+
 const kartMeshes: KartMesh[] = [];
 const aiControllers = new Map<string, AIController>();
 const allPhysics: KartPhysics[] = [];
@@ -45,6 +49,8 @@ CHARACTERS.forEach((char, idx) => {
   }
 });
 
+itemSystem.registerRacers(raceManager.racers);
+
 const playerRacer: RacerEntry = raceManager.racers[0];
 const hud = new HUD(appEl, trackMath);
 
@@ -57,6 +63,7 @@ let goBannerColor = '#22c55e';
 
 function restartRace(): void {
   raceManager.reset(trackMath);
+  itemSystem.reset();
   phase = 'COUNTDOWN';
   countdownTimer = COUNTDOWN_DURATION;
   accelTooEarly = false;
@@ -82,7 +89,7 @@ function stepFixed(dt: number): void {
   }
 
   if (phase === 'PAUSED') {
-    hud.update(playerRacer, raceManager, trackMath, input, 'PAUSA', 'Premi Start / Esc per riprendere', '#f8fafc');
+    hud.update(playerRacer, raceManager, itemSystem, trackMath, input, 'PAUSA', 'Premi Start / Esc per riprendere', '#f8fafc');
     return;
   }
 
@@ -146,12 +153,13 @@ function stepFixed(dt: number): void {
         raceManager.coins,
         playerRacer.totalProgress,
         r.totalProgress,
+        itemSystem.hazards,
       );
       r.physics.step(dt, aiIn, trackMath, canMove, r.finished ? 0.85 : rubberBandMult);
     }
   }
 
-  // Slipstream & kart-to-kart weight collisions
+  // Slipstream, items & kart-to-kart weight collisions
   if (canMove) {
     for (let i = 0; i < allPhysics.length; i++) {
       allPhysics[i].updateSlipstream(dt, allPhysics);
@@ -159,7 +167,8 @@ function stepFixed(dt: number): void {
     KartPhysics.resolveKartCollisions(allPhysics);
   }
 
-  raceManager.step(dt, trackMath, phase === 'RACING' || phase === 'FINISHED');
+  itemSystem.step(dt, raceManager.racers, input, trackMath, canMove);
+  raceManager.step(dt, trackMath, canMove);
   if (playerRacer.finished && phase === 'RACING') {
     phase = 'FINISHED';
   }
@@ -175,7 +184,7 @@ function stepFixed(dt: number): void {
     tex.offset.y -= dt * 1.8;
   }
 
-  hud.update(playerRacer, raceManager, trackMath, input, bannerText, bannerSub, bannerColor);
+  hud.update(playerRacer, raceManager, itemSystem, trackMath, input, bannerText, bannerSub, bannerColor);
 }
 
 function animate(now: number): void {

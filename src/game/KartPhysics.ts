@@ -3,7 +3,7 @@ import type { CharacterPerkId } from '../data/characters';
 import type { InputState } from '../input/InputManager';
 import { TrackMath, type SurfaceType } from './TrackMath';
 
-export type BoostKind = 'none' | 'mini1' | 'mini2' | 'mini3' | 'rocket' | 'pad' | 'slipstream';
+export type BoostKind = 'none' | 'mini1' | 'mini2' | 'mini3' | 'rocket' | 'pad' | 'slipstream' | 'nitro';
 
 export interface KartStats {
   vel: number; // 1..5
@@ -36,6 +36,9 @@ export interface KartState {
   respawnTimer: number;
   invulnerableTimer: number;
   stallTimer: number;
+  spinoutTimer: number;
+  starTimer: number;
+  empTimer: number;
   cameraShake: number;
   coins: number;
   stats: KartStats;
@@ -88,6 +91,9 @@ export class KartPhysics {
       respawnTimer: 0,
       invulnerableTimer: 0,
       stallTimer: 0,
+      spinoutTimer: 0,
+      starTimer: 0,
+      empTimer: 0,
       cameraShake: 0,
       coins: 0,
       stats,
@@ -101,7 +107,6 @@ export class KartPhysics {
 
   public resetToGrid(trackMath: TrackMath, gridSlot: number): void {
     const n = trackMath.sampleCount;
-    // Place grid slots slightly behind start line (row spacing ~6m, 2 columns)
     const row = Math.floor(gridSlot / 2);
     const col = gridSlot % 2 === 0 ? -1 : 1;
     const backSamples = Math.round(((3.5 + row * 6.5) / trackMath.totalLength) * n);
@@ -132,6 +137,9 @@ export class KartPhysics {
     s.respawnTimer = 0;
     s.invulnerableTimer = 0;
     s.stallTimer = 0;
+    s.spinoutTimer = 0;
+    s.starTimer = 0;
+    s.empTimer = 0;
     s.cameraShake = 0;
     s.coins = 0;
     this.boostPadCooldown = 0;
@@ -158,6 +166,41 @@ export class KartPhysics {
   public applyStall(duration = 1.0): void {
     this.state.stallTimer = duration;
     this.state.speed = 0;
+  }
+
+  public applyHit(duration = 1.2): boolean {
+    const s = this.state;
+    if (s.starTimer > 0 || s.invulnerableTimer > 0 || s.respawnTimer > 0) return false;
+    s.spinoutTimer = Math.max(s.spinoutTimer, duration);
+    s.invulnerableTimer = duration + 0.6;
+    s.driftDir = 0;
+    s.driftCharge = 0;
+    s.driftLevel = 0;
+    s.boostTimer = 0;
+    s.boostMult = 1;
+    s.boostKind = 'none';
+    s.speed *= 0.35;
+    s.cameraShake = Math.max(s.cameraShake, 0.55);
+    this.loseCoins();
+    return true;
+  }
+
+  public applyStar(duration = 7.0): void {
+    const s = this.state;
+    s.starTimer = Math.max(s.starTimer, duration);
+    s.spinoutTimer = 0;
+    s.empTimer = 0;
+    s.stallTimer = 0;
+  }
+
+  public applyEmp(duration = 4.5): boolean {
+    const s = this.state;
+    if (s.starTimer > 0 || s.respawnTimer > 0) return false;
+    s.empTimer = Math.max(s.empTimer, duration);
+    s.spinoutTimer = Math.max(s.spinoutTimer, 0.5);
+    s.cameraShake = Math.max(s.cameraShake, 0.45);
+    this.loseCoins();
+    return true;
   }
 
   public step(
@@ -207,6 +250,22 @@ export class KartPhysics {
       return;
     }
 
+    // Item status timers
+    if (s.starTimer > 0) s.starTimer = Math.max(0, s.starTimer - dt);
+    if (s.empTimer > 0) s.empTimer = Math.max(0, s.empTimer - dt);
+    if (s.spinoutTimer > 0) {
+      s.spinoutTimer = Math.max(0, s.spinoutTimer - dt);
+      s.speed = THREE.MathUtils.lerp(s.speed, 6, dt * 5);
+      const fwdX = -Math.sin(s.yaw);
+      const fwdZ = -Math.cos(s.yaw);
+      s.position.x += fwdX * s.speed * dt;
+      s.position.z += fwdZ * s.speed * dt;
+      const q = trackMath.querySurface(s.position, s.sampleIndex);
+      s.sampleIndex = q.sampleIndex;
+      s.position.y = q.groundY;
+      return;
+    }
+
     // Boost timer decay
     if (s.boostTimer > 0) {
       s.boostTimer = Math.max(0, s.boostTimer - dt);
@@ -216,12 +275,15 @@ export class KartPhysics {
       }
     }
 
-    const hasBoost = s.boostTimer > 0;
+    const hasBoost = s.boostTimer > 0 || s.starTimer > 0;
+    const starMult = s.starTimer > 0 ? 1.2 : 1.0;
+    const empMult = s.empTimer > 0 ? 0.65 : 1.0;
     const coinMult = 1 + Math.min(10, s.coins) * 0.01;
     const statVelMult = 0.94 + (s.stats.vel - 1) * 0.03;
     const offroadCap = s.perkId === 'trailGrip' ? 0.70 : OFFROAD_SPEED_MULT;
     const surfaceMult = s.surface === 'offroad' && !hasBoost ? offroadCap : 1.0;
-    const targetMaxSpeed = BASE_MAX_SPEED * statVelMult * coinMult * surfaceMult * s.boostMult * speedScale;
+    const targetMaxSpeed =
+      BASE_MAX_SPEED * statVelMult * coinMult * surfaceMult * s.boostMult * starMult * empMult * speedScale;
     s.maxSpeed = targetMaxSpeed;
 
     // Longitudinal acceleration / braking (Momentum perk boosts low-speed recovery)
@@ -401,6 +463,12 @@ export class KartPhysics {
 
           a.cameraShake = Math.max(a.cameraShake, 0.14);
           b.cameraShake = Math.max(b.cameraShake, 0.14);
+
+          if (a.starTimer > 0 && b.starTimer <= 0) {
+            karts[j].applyHit(1.2);
+          } else if (b.starTimer > 0 && a.starTimer <= 0) {
+            karts[i].applyHit(1.2);
+          }
         }
       }
     }
