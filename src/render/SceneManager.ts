@@ -18,6 +18,8 @@ export class SceneManager {
   public readonly camera: THREE.PerspectiveCamera;
   public readonly renderer: THREE.WebGLRenderer;
 
+  private readonly hemiLight: THREE.HemisphereLight;
+  private readonly sunLight: THREE.DirectionalLight;
   private readonly particles: Particle[] = [];
   private particleCursor = 0;
   private readonly camPos = new THREE.Vector3(0, 6, 12);
@@ -44,24 +46,35 @@ export class SceneManager {
     container.appendChild(this.renderer.domElement);
 
     // Lighting
-    const hemi = new THREE.HemisphereLight(theme.ambientColor, 0x3b5c3b, 0.85);
-    this.scene.add(hemi);
+    this.hemiLight = new THREE.HemisphereLight(theme.ambientColor, 0x3b5c3b, 0.85);
+    this.scene.add(this.hemiLight);
 
-    const sun = new THREE.DirectionalLight(theme.sunColor, 1.15);
-    sun.position.set(120, 180, 90);
-    sun.castShadow = true;
-    sun.shadow.mapSize.set(1024, 1024);
-    sun.shadow.camera.near = 20;
-    sun.shadow.camera.far = 520;
+    this.sunLight = new THREE.DirectionalLight(theme.sunColor, 1.15);
+    this.sunLight.position.set(120, 180, 90);
+    this.sunLight.castShadow = true;
+    this.sunLight.shadow.mapSize.set(1024, 1024);
+    this.sunLight.shadow.camera.near = 20;
+    this.sunLight.shadow.camera.far = 520;
     const d = 220;
-    sun.shadow.camera.left = -d;
-    sun.shadow.camera.right = d;
-    sun.shadow.camera.top = d;
-    sun.shadow.camera.bottom = -d;
-    this.scene.add(sun);
+    this.sunLight.shadow.camera.left = -d;
+    this.sunLight.shadow.camera.right = d;
+    this.sunLight.shadow.camera.top = d;
+    this.sunLight.shadow.camera.bottom = -d;
+    this.scene.add(this.sunLight);
 
     this.initParticlePool();
     window.addEventListener('resize', this.onResize);
+  }
+
+  public applyTheme(theme: TrackTheme): void {
+    this.scene.background = new THREE.Color(theme.skyColor);
+    this.scene.fog = new THREE.Fog(theme.fogColor, 130, 520);
+    this.hemiLight.color.setHex(theme.ambientColor);
+    this.sunLight.color.setHex(theme.sunColor);
+  }
+
+  public resetCamera(): void {
+    this.initializedCamera = false;
   }
 
   private initParticlePool(): void {

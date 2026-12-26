@@ -3,7 +3,16 @@ import type { CharacterPerkId } from '../data/characters';
 import type { InputState } from '../input/InputManager';
 import { TrackMath, type SurfaceType } from './TrackMath';
 
-export type BoostKind = 'none' | 'mini1' | 'mini2' | 'mini3' | 'rocket' | 'pad' | 'slipstream' | 'nitro';
+export type BoostKind =
+  | 'none'
+  | 'mini1'
+  | 'mini2'
+  | 'mini3'
+  | 'rocket'
+  | 'pad'
+  | 'slipstream'
+  | 'nitro'
+  | 'trick';
 
 export interface KartStats {
   vel: number; // 1..5
@@ -21,6 +30,10 @@ export interface KartState {
   steerVisual: number;
   hopY: number;
   hopVelY: number;
+  airborneFromRamp: boolean;
+  trickWindowTimer: number;
+  trickPerformed: boolean;
+  trickSpin: number;
   driftDir: -1 | 0 | 1;
   driftCharge: number;
   driftLevel: 0 | 1 | 2 | 3;
@@ -76,6 +89,10 @@ export class KartPhysics {
       steerVisual: 0,
       hopY: 0,
       hopVelY: 0,
+      airborneFromRamp: false,
+      trickWindowTimer: 0,
+      trickPerformed: false,
+      trickSpin: 0,
       driftDir: 0,
       driftCharge: 0,
       driftLevel: 0,
@@ -122,6 +139,10 @@ export class KartPhysics {
     s.steerVisual = 0;
     s.hopY = 0;
     s.hopVelY = 0;
+    s.airborneFromRamp = false;
+    s.trickWindowTimer = 0;
+    s.trickPerformed = false;
+    s.trickSpin = 0;
     s.driftDir = 0;
     s.driftCharge = 0;
     s.driftLevel = 0;
@@ -357,6 +378,32 @@ export class KartPhysics {
       this.boostPadCooldown = 0.5;
     }
 
+    // Trick Ramp takeoff
+    if (q.rampLaunchVelY > 0 && s.hopY <= 0.05 && s.speed > 12) {
+      s.hopVelY = q.rampLaunchVelY;
+      s.airborneFromRamp = true;
+      s.trickWindowTimer = 0.45;
+      s.trickPerformed = input.driftHeld || input.driftPressed;
+      s.trickSpin = 0;
+    }
+
+    // Fixed track obstacles (e.g. Canyon boulders)
+    for (let i = 0; i < trackMath.obstacles.length; i++) {
+      const obs = trackMath.obstacles[i];
+      const dx = s.position.x - obs.position.x;
+      const dz = s.position.z - obs.position.z;
+      const minD = obs.radius + 1.05;
+      const distSq = dx * dx + dz * dz;
+      if (distSq < minD * minD && distSq > 0.001) {
+        const dist = Math.sqrt(distSq);
+        const push = minD - dist;
+        s.position.x += (dx / dist) * push;
+        s.position.z += (dz / dist) * push;
+        s.speed *= 0.68;
+        s.cameraShake = Math.max(s.cameraShake, 0.35);
+      }
+    }
+
     // Smooth guardrail sliding (never get stuck)
     if (q.guardrailHit !== 0) {
       const clampedOffset = q.guardrailHit * (q.guardrailLimit - 0.4);
@@ -477,6 +524,13 @@ export class KartPhysics {
   private updateHopAndDrift(dt: number, input: InputState): void {
     const s = this.state;
 
+    if (s.trickWindowTimer > 0) {
+      s.trickWindowTimer = Math.max(0, s.trickWindowTimer - dt);
+      if (input.driftPressed && s.airborneFromRamp && !s.trickPerformed) {
+        s.trickPerformed = true;
+      }
+    }
+
     if (input.driftPressed && s.hopY <= 0.001 && s.speed > 10) {
       s.hopVelY = HOP_IMPULSE;
     }
@@ -484,9 +538,20 @@ export class KartPhysics {
     if (s.hopY > 0 || s.hopVelY > 0) {
       s.hopY += s.hopVelY * dt;
       s.hopVelY -= GRAVITY * dt;
+      if (s.airborneFromRamp && s.trickPerformed) {
+        s.trickSpin = Math.min(Math.PI * 2, s.trickSpin + dt * 11.5);
+      }
       if (s.hopY <= 0) {
         s.hopY = 0;
         s.hopVelY = 0;
+        if (s.airborneFromRamp && s.trickPerformed) {
+          this.applyBoost(0.7, 1.28, 'trick');
+        }
+        s.airborneFromRamp = false;
+        s.trickWindowTimer = 0;
+        s.trickPerformed = false;
+        s.trickSpin = 0;
+
         if (input.driftHeld && Math.abs(input.steer) > 0.18 && s.speed > 14) {
           s.driftDir = input.steer > 0 ? 1 : -1;
           s.driftCharge = 0;

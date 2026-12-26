@@ -139,12 +139,13 @@ export class KartMesh {
     this.root.position.copy(state.position);
     this.root.rotation.y = state.yaw;
 
-    // Spinout visual rotation or drift slip angle
+    // Spinout visual rotation or drift slip angle + airborne Trick flip
     if (state.spinoutTimer > 0) {
       this.bodyGroup.rotation.y += dt * 15;
     } else {
       this.bodyGroup.rotation.y = state.visualYawOffset;
     }
+    this.bodyGroup.rotation.x = state.trickSpin;
 
     // EMP shrink scale (0.65x) vs normal (1.0x)
     const targetScale = state.empTimer > 0 ? 0.65 : 1.0;

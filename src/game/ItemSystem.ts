@@ -38,8 +38,10 @@ export class ItemSystem {
   private readonly explosions: ExplosionEffect[] = [];
   private nextEntityId = 1;
 
-  constructor(trackMath: TrackMath) {
-    this.buildItemBoxes(trackMath);
+  constructor(trackMath: TrackMath, enableBoxes = true) {
+    if (enableBoxes) {
+      this.buildItemBoxes(trackMath);
+    }
   }
 
   public registerRacers(racers: RacerEntry[]): void {
@@ -56,6 +58,14 @@ export class ItemSystem {
         aiUseDelay: 0,
       });
     }
+  }
+
+  public giveItem(racerId: string, itemId: ItemId): void {
+    const slot = this.slots.get(racerId);
+    if (!slot) return;
+    this.clearSlot(slot);
+    slot.heldItem = itemId;
+    slot.charges = ITEMS[itemId].charges;
   }
 
   public reset(): void {

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { TrackMath } from './TrackMath';
 
-function createAsphaltTexture(asphaltHex: number): THREE.CanvasTexture {
+function createAsphaltTexture(asphaltHex: number, neon = false): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 256;
   canvas.height = 256;
@@ -10,19 +10,16 @@ function createAsphaltTexture(asphaltHex: number): THREE.CanvasTexture {
   ctx.fillStyle = `#${asphaltHex.toString(16).padStart(6, '0')}`;
   ctx.fillRect(0, 0, 256, 256);
 
-  // Subtle asphalt grain
-  ctx.fillStyle = 'rgba(255,255,255,0.035)';
-  for (let i = 0; i < 600; i++) {
+  ctx.fillStyle = 'rgba(255,255,255,0.04)';
+  for (let i = 0; i < 500; i++) {
     ctx.fillRect(Math.random() * 256, Math.random() * 256, 2, 2);
   }
 
-  // Side white edge lines
-  ctx.fillStyle = '#e2e8f0';
-  ctx.fillRect(6, 0, 6, 256);
-  ctx.fillRect(244, 0, 6, 256);
+  ctx.fillStyle = neon ? '#22d3ee' : '#e2e8f0';
+  ctx.fillRect(6, 0, 7, 256);
+  ctx.fillRect(243, 0, 7, 256);
 
-  // Dashed center line
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.65)';
+  ctx.fillStyle = neon ? 'rgba(236, 72, 153, 0.8)' : 'rgba(255, 255, 255, 0.65)';
   ctx.fillRect(124, 24, 8, 104);
 
   const tex = new THREE.CanvasTexture(canvas);
@@ -45,7 +42,6 @@ function createBoostPadTexture(): THREE.CanvasTexture {
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 128, 256);
 
-  // Glowing chevrons pointing forward
   ctx.strokeStyle = '#ffffff';
   ctx.lineWidth = 14;
   ctx.lineCap = 'round';
@@ -91,31 +87,33 @@ export interface BuiltTrack {
 export class TrackBuilder {
   public static build(trackMath: TrackMath): BuiltTrack {
     const group = new THREE.Group();
-    const { theme } = trackMath.def;
+    const { theme, environment } = trackMath.def;
     const boostTextures: THREE.CanvasTexture[] = [];
 
-    // Ground plane
-    const groundGeo = new THREE.PlaneGeometry(1400, 1400);
-    const groundMat = new THREE.MeshLambertMaterial({ color: theme.groundColor });
-    const ground = new THREE.Mesh(groundGeo, groundMat);
-    ground.rotation.x = -Math.PI / 2;
-    ground.position.y = -0.25;
-    ground.receiveShadow = true;
-    group.add(ground);
+    // Ground or Water plane (Skyway floats in space/clouds with no floor)
+    if (environment !== 'skyway') {
+      const groundGeo = new THREE.PlaneGeometry(1600, 1600);
+      const groundMat = new THREE.MeshLambertMaterial({
+        color: theme.groundColor,
+        emissive: environment === 'neon' ? 0x041326 : 0x000000,
+      });
+      const ground = new THREE.Mesh(groundGeo, groundMat);
+      ground.rotation.x = -Math.PI / 2;
+      ground.position.y = environment === 'neon' ? -1.8 : -0.25;
+      ground.receiveShadow = true;
+      group.add(ground);
+    }
 
-    // Road ribbon mesh
     group.add(this.buildRoadRibbon(trackMath));
-    // Red/white curbs
     group.add(this.buildCurbs(trackMath));
-    // Guardrails
     group.add(this.buildGuardrails(trackMath));
-    // Start/Finish arch & line
     group.add(this.buildStartGate(trackMath));
-    // Boost pads
+
     const padTex = createBoostPadTexture();
     boostTextures.push(padTex);
     group.add(this.buildBoostPads(trackMath, padTex));
-    // Low-poly environment props (trees, grandstands)
+    group.add(this.buildRamps(trackMath));
+    group.add(this.buildObstacles(trackMath));
     group.add(this.buildScenery(trackMath));
 
     return { group, boostTextures };
@@ -154,8 +152,13 @@ export class TrackBuilder {
     geo.setIndex(indices);
     geo.computeVertexNormals();
 
+    const isNeon = tm.def.environment === 'neon' || tm.def.environment === 'skyway';
+    const translucent = Boolean(tm.def.theme.translucentRoad);
     const mat = new THREE.MeshLambertMaterial({
-      map: createAsphaltTexture(tm.def.theme.asphaltColor),
+      map: createAsphaltTexture(tm.def.theme.asphaltColor, isNeon),
+      transparent: translucent,
+      opacity: translucent ? 0.84 : 1.0,
+      emissive: translucent ? 0x0c4a6e : 0x000000,
     });
     const mesh = new THREE.Mesh(geo, mat);
     mesh.receiveShadow = true;
@@ -165,7 +168,7 @@ export class TrackBuilder {
   private static buildCurbs(tm: TrackMath): THREE.Group {
     const curbGroup = new THREE.Group();
     const { curbPrimary, curbSecondary } = tm.def.theme;
-    const curbWidth = 1.25;
+    const curbWidth = 1.2;
     const n = tm.sampleCount;
 
     for (const side of [-1, 1] as const) {
@@ -192,11 +195,8 @@ export class TrackBuilder {
           const b = a + 1;
           const c = a + 2;
           const d = a + 3;
-          if (side === 1) {
-            indices.push(a, c, b, b, c, d);
-          } else {
-            indices.push(a, b, c, b, d, c);
-          }
+          if (side === 1) indices.push(a, c, b, b, c, d);
+          else indices.push(a, b, c, b, d, c);
         }
       }
 
@@ -206,17 +206,20 @@ export class TrackBuilder {
       geo.setIndex(indices);
       geo.computeVertexNormals();
 
-      const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
-      curbGroup.add(new THREE.Mesh(geo, mat));
+      curbGroup.add(new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true })));
     }
-
     return curbGroup;
   }
 
   private static buildGuardrails(tm: TrackMath): THREE.Group {
     const railGroup = new THREE.Group();
-    const mat = new THREE.MeshLambertMaterial({ color: 0xe2e8f0 });
+    const isNeon = tm.def.environment === 'neon' || tm.def.environment === 'skyway';
+    const mat = new THREE.MeshLambertMaterial({
+      color: isNeon ? 0x22d3ee : 0xe2e8f0,
+      emissive: isNeon ? 0x0891b2 : 0x000000,
+    });
     const postMat = new THREE.MeshLambertMaterial({ color: 0x475569 });
+    const railMargin = tm.def.theme.fallOnNoGuardrail ? 1.4 : 6.5;
     const n = tm.sampleCount;
 
     for (const side of [-1, 1] as const) {
@@ -226,17 +229,14 @@ export class TrackBuilder {
         const hasRail = side === -1 ? s0.guardrailLeft : s0.guardrailRight;
         if (!hasRail) continue;
 
-        const dist0 = s0.width * 0.5 + 6.5;
-        const dist1 = s1.width * 0.5 + 6.5;
-        const p0 = s0.position.clone().addScaledVector(s0.right, side * dist0);
-        const p1 = s1.position.clone().addScaledVector(s1.right, side * dist1);
+        const p0 = s0.position.clone().addScaledVector(s0.right, side * (s0.width * 0.5 + railMargin));
+        const p1 = s1.position.clone().addScaledVector(s1.right, side * (s1.width * 0.5 + railMargin));
         const segLen = p0.distanceTo(p1);
         const mid = p0.clone().add(p1).multiplyScalar(0.5);
 
         const rail = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.85, segLen + 0.15), mat);
         rail.position.set(mid.x, mid.y + 0.55, mid.z);
         rail.lookAt(p1.x, p1.y + 0.55, p1.z);
-        rail.castShadow = true;
         railGroup.add(rail);
 
         if (i % 6 === 0) {
@@ -246,7 +246,6 @@ export class TrackBuilder {
         }
       }
     }
-
     return railGroup;
   }
 
@@ -254,12 +253,9 @@ export class TrackBuilder {
     const gate = new THREE.Group();
     const s = tm.samples[0];
     const hw = s.width * 0.5 + 1.4;
-    const yaw = Math.atan2(-s.tangent.x, -s.tangent.z);
-
     gate.position.copy(s.position);
-    gate.rotation.y = yaw;
+    gate.rotation.y = Math.atan2(-s.tangent.x, -s.tangent.z);
 
-    // Checkered finish strip on road
     const strip = new THREE.Mesh(
       new THREE.PlaneGeometry(s.width, 3.2),
       new THREE.MeshLambertMaterial({ map: createCheckeredTexture() }),
@@ -268,11 +264,9 @@ export class TrackBuilder {
     strip.position.y = 0.08;
     gate.add(strip);
 
-    // Arch pillars & banner
-    const pillarMat = new THREE.MeshLambertMaterial({ color: 0xe63946 });
+    const pillarMat = new THREE.MeshLambertMaterial({ color: tm.def.theme.curbPrimary });
     const leftPillar = new THREE.Mesh(new THREE.BoxGeometry(1.4, 9, 1.4), pillarMat);
     leftPillar.position.set(-hw, 4.5, 0);
-    leftPillar.castShadow = true;
     const rightPillar = leftPillar.clone();
     rightPillar.position.x = hw;
 
@@ -281,7 +275,6 @@ export class TrackBuilder {
       new THREE.MeshLambertMaterial({ map: createCheckeredTexture() }),
     );
     banner.position.set(0, 8.6, 0);
-    banner.castShadow = true;
 
     gate.add(leftPillar, rightPillar, banner);
     return gate;
@@ -290,69 +283,141 @@ export class TrackBuilder {
   private static buildBoostPads(tm: TrackMath, tex: THREE.CanvasTexture): THREE.Group {
     const pads = new THREE.Group();
     const mat = new THREE.MeshBasicMaterial({ map: tex });
-
     for (const def of tm.def.boostPads) {
       const s = tm.getSampleAtT(def.t);
       const pad = new THREE.Mesh(new THREE.PlaneGeometry(def.width, def.length), mat);
       const pos = s.position.clone().addScaledVector(s.right, def.lateralOffset);
-      pos.y += 0.11;
+      pos.y += 0.12;
       pad.position.copy(pos);
-      const yaw = Math.atan2(-s.tangent.x, -s.tangent.z);
       pad.rotation.order = 'YXZ';
-      pad.rotation.y = yaw;
+      pad.rotation.y = Math.atan2(-s.tangent.x, -s.tangent.z);
       pad.rotation.x = -Math.PI / 2;
       pads.add(pad);
     }
-
     return pads;
+  }
+
+  private static buildRamps(tm: TrackMath): THREE.Group {
+    const group = new THREE.Group();
+    const rampMat = new THREE.MeshLambertMaterial({ color: 0xfacc15, emissive: 0xa16207 });
+    const edgeMat = new THREE.MeshBasicMaterial({ color: 0xf43f5e });
+
+    for (const def of tm.def.ramps) {
+      const s = tm.getSampleAtT(def.t);
+      const ramp = new THREE.Group();
+      const pos = s.position.clone().addScaledVector(s.right, def.lateralOffset);
+      ramp.position.copy(pos);
+      ramp.rotation.y = Math.atan2(-s.tangent.x, -s.tangent.z);
+
+      const deck = new THREE.Mesh(new THREE.BoxGeometry(def.width, 0.35, def.length), rampMat);
+      deck.position.set(0, 0.9, 0);
+      deck.rotation.x = 0.22; // Sloped upward along -Z forward direction
+
+      const lip = new THREE.Mesh(new THREE.BoxGeometry(def.width + 0.3, 0.25, 0.5), edgeMat);
+      lip.position.set(0, 2.0, -def.length * 0.48);
+
+      ramp.add(deck, lip);
+      group.add(ramp);
+    }
+    return group;
+  }
+
+  private static buildObstacles(tm: TrackMath): THREE.Group {
+    const group = new THREE.Group();
+    const rockMat = new THREE.MeshLambertMaterial({ color: 0x78350f });
+    for (const obs of tm.obstacles) {
+      const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(obs.radius, 0), rockMat);
+      rock.position.set(obs.position.x, obs.position.y + obs.radius * 0.72, obs.position.z);
+      rock.castShadow = true;
+      group.add(rock);
+    }
+    return group;
   }
 
   private static buildScenery(tm: TrackMath): THREE.Group {
     const scenery = new THREE.Group();
-    const trunkMat = new THREE.MeshLambertMaterial({ color: 0x7c4a2d });
-    const leafMat = new THREE.MeshLambertMaterial({ color: 0x2d8a4e });
-    const standMat = new THREE.MeshLambertMaterial({ color: 0xf1f5f9 });
-    const roofMat = new THREE.MeshLambertMaterial({ color: 0xef4444 });
+    const env = tm.def.environment;
 
-    // Low-poly trees around outer perimeter
-    for (let i = 0; i < tm.sampleCount; i += 9) {
-      const s = tm.samples[i];
-      for (const side of [-1, 1] as const) {
-        // Keep grass shortcut area clear on final turn
-        if (side === 1 && !s.guardrailRight) continue;
-
-        const offset = s.width * 0.5 + 14 + ((i * 7) % 16);
-        const pos = s.position.clone().addScaledVector(s.right, side * offset);
-        const tree = new THREE.Group();
-        tree.position.set(pos.x, 0, pos.z);
-
-        const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.65, 3.2, 6), trunkMat);
-        trunk.position.y = 1.6;
-        const crown = new THREE.Mesh(new THREE.ConeGeometry(2.6, 6.2, 7), leafMat);
-        crown.position.y = 5.4;
-        crown.castShadow = true;
-        tree.add(trunk, crown);
-        scenery.add(tree);
+    if (env === 'solar') {
+      const trunkMat = new THREE.MeshLambertMaterial({ color: 0x7c4a2d });
+      const leafMat = new THREE.MeshLambertMaterial({ color: 0x2d8a4e });
+      for (let i = 0; i < tm.sampleCount; i += 9) {
+        const s = tm.samples[i];
+        for (const side of [-1, 1] as const) {
+          if (side === 1 && !s.guardrailRight) continue;
+          const pos = s.position.clone().addScaledVector(s.right, side * (s.width * 0.5 + 14 + ((i * 7) % 16)));
+          const tree = new THREE.Group();
+          tree.position.set(pos.x, 0, pos.z);
+          const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.65, 3.2, 6), trunkMat);
+          trunk.position.y = 1.6;
+          const crown = new THREE.Mesh(new THREE.ConeGeometry(2.6, 6.2, 7), leafMat);
+          crown.position.y = 5.4;
+          tree.add(trunk, crown);
+          scenery.add(tree);
+        }
       }
+      return scenery;
     }
 
-    // Two grandstands near start/finish straight
-    for (const side of [-1, 1] as const) {
-      const s = tm.samples[4];
-      const pos = s.position.clone().addScaledVector(s.right, side * (s.width * 0.5 + 15));
-      const stand = new THREE.Group();
-      stand.position.set(pos.x, 0, pos.z);
-      stand.rotation.y = Math.atan2(-s.tangent.x, -s.tangent.z);
-
-      const base = new THREE.Mesh(new THREE.BoxGeometry(7, 4.5, 34), standMat);
-      base.position.y = 2.25;
-      base.castShadow = true;
-      const roof = new THREE.Mesh(new THREE.BoxGeometry(8.5, 0.8, 36), roofMat);
-      roof.position.y = 7.2;
-      stand.add(base, roof);
-      scenery.add(stand);
+    if (env === 'canyon') {
+      const mesaMat = new THREE.MeshLambertMaterial({ color: 0x9a3412 });
+      const archMat = new THREE.MeshLambertMaterial({ color: 0xb45309 });
+      for (let i = 0; i < tm.sampleCount; i += 14) {
+        const s = tm.samples[i];
+        const side = i % 28 === 0 ? -1 : 1;
+        const pos = s.position.clone().addScaledVector(s.right, side * (s.width * 0.5 + 22));
+        const mesa = new THREE.Mesh(new THREE.CylinderGeometry(6, 10, 18 + (i % 12), 7), mesaMat);
+        mesa.position.set(pos.x, 8, pos.z);
+        scenery.add(mesa);
+      }
+      // Rock arches over track
+      for (const t of [0.25, 0.68]) {
+        const s = tm.getSampleAtT(t);
+        const arch = new THREE.Mesh(new THREE.TorusGeometry(s.width * 0.72, 2.2, 6, 10, Math.PI), archMat);
+        arch.position.copy(s.position);
+        arch.rotation.y = Math.atan2(-s.tangent.x, -s.tangent.z);
+        scenery.add(arch);
+      }
+      return scenery;
     }
 
+    if (env === 'neon') {
+      const towerMat = new THREE.MeshLambertMaterial({ color: 0x0f172a });
+      const cyanMat = new THREE.MeshBasicMaterial({ color: 0x22d3ee });
+      const pinkMat = new THREE.MeshBasicMaterial({ color: 0xec4899 });
+      for (let i = 0; i < tm.sampleCount; i += 12) {
+        const s = tm.samples[i];
+        for (const side of [-1, 1] as const) {
+          const pos = s.position.clone().addScaledVector(s.right, side * (s.width * 0.5 + 18 + (i % 10)));
+          const h = 16 + ((i * 5) % 28);
+          const tower = new THREE.Mesh(new THREE.BoxGeometry(7, h, 7), towerMat);
+          tower.position.set(pos.x, h * 0.5 - 2, pos.z);
+          const strip = new THREE.Mesh(new THREE.BoxGeometry(7.3, 0.7, 7.3), i % 24 === 0 ? cyanMat : pinkMat);
+          strip.position.set(pos.x, h - 4, pos.z);
+          scenery.add(tower, strip);
+        }
+      }
+      return scenery;
+    }
+
+    // Skyway Apex: floating clouds & starfield
+    const cloudMat = new THREE.MeshLambertMaterial({ color: 0xe0f2fe, transparent: true, opacity: 0.72 });
+    for (let i = 0; i < 48; i++) {
+      const angle = (i / 48) * Math.PI * 2;
+      const r = 110 + (i % 5) * 38;
+      const cloud = new THREE.Mesh(new THREE.SphereGeometry(9 + (i % 6) * 2.5, 8, 6), cloudMat);
+      cloud.scale.set(1.8, 0.55, 1.3);
+      cloud.position.set(95 + Math.cos(angle) * r, -8 + (i % 4) * 10, 20 + Math.sin(angle) * r);
+      scenery.add(cloud);
+    }
+
+    const starPos: number[] = [];
+    for (let i = 0; i < 400; i++) {
+      starPos.push((Math.random() - 0.5) * 900, 35 + Math.random() * 260, (Math.random() - 0.5) * 900);
+    }
+    const starGeo = new THREE.BufferGeometry();
+    starGeo.setAttribute('position', new THREE.Float32BufferAttribute(starPos, 3));
+    scenery.add(new THREE.Points(starGeo, new THREE.PointsMaterial({ color: 0xfef08a, size: 2.2 })));
     return scenery;
   }
 }

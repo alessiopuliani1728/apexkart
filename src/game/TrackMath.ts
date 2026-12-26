@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { BoostPadDef, TrackDefinition } from '../data/tracks';
+import type { BoostPadDef, RampDef, TrackDefinition } from '../data/tracks';
 
 export type SurfaceType = 'asphalt' | 'offroad' | 'out_of_bounds';
 
@@ -17,6 +17,11 @@ export interface TrackSample {
   guardrailRight: boolean;
 }
 
+export interface WorldObstacle {
+  position: THREE.Vector3;
+  radius: number;
+}
+
 export interface SurfaceQuery {
   sampleIndex: number;
   sample: TrackSample;
@@ -27,6 +32,7 @@ export interface SurfaceQuery {
   guardrailHit: -1 | 0 | 1; // -1 left wall, +1 right wall
   guardrailLimit: number;
   isOnBoostPad: boolean;
+  rampLaunchVelY: number; // >0 if on a Trick Ramp
 }
 
 const WORLD_UP = new THREE.Vector3(0, 1, 0);
@@ -36,6 +42,7 @@ export class TrackMath {
   public readonly def: TrackDefinition;
   public readonly curve: THREE.CatmullRomCurve3;
   public readonly samples: TrackSample[] = [];
+  public readonly obstacles: WorldObstacle[] = [];
   public readonly totalLength: number;
   public readonly sampleCount: number;
 
@@ -53,7 +60,6 @@ export class TrackMath {
       const position = this.curve.getPointAt(t);
       const tangent = this.curve.getTangentAt(t).normalize();
 
-      // Interpolate width, banking, and guardrail flags from control points
       const fIdx = t * cpCount;
       const i0 = Math.floor(fIdx) % cpCount;
       const i1 = (i0 + 1) % cpCount;
@@ -66,7 +72,6 @@ export class TrackMath {
       const guardrailLeft = alpha < 0.5 ? cp0.guardrailLeft : cp1.guardrailLeft;
       const guardrailRight = alpha < 0.5 ? cp0.guardrailRight : cp1.guardrailRight;
 
-      // Stable road frame with banking
       const flatRight = new THREE.Vector3().crossVectors(tangent, WORLD_UP).normalize();
       const up = new THREE.Vector3().crossVectors(flatRight, tangent).normalize();
       if (Math.abs(banking) > 0.0001) {
@@ -87,6 +92,13 @@ export class TrackMath {
         guardrailLeft,
         guardrailRight,
       });
+    }
+
+    // Precompute world positions of fixed obstacles (e.g. Canyon boulders)
+    for (const obs of def.obstacles) {
+      const s = this.getSampleAtT(obs.t);
+      const pos = s.position.clone().addScaledVector(s.right, obs.lateralOffset);
+      this.obstacles.push({ position: pos, radius: obs.radius });
     }
   }
 
@@ -124,7 +136,6 @@ export class TrackMath {
       }
     }
 
-    // Fallback global search if hint was too far (e.g. shortcut cut or teleport)
     if (hintIndex === undefined || bestDistSq > 900) {
       bestDistSq = Infinity;
       for (let i = 0; i < this.sampleCount; i++) {
@@ -146,12 +157,12 @@ export class TrackMath {
     const roadHalfWidth = sample.width * 0.5;
     const curbHalfWidth = roadHalfWidth + 1.1;
 
-    // Ground height follows banked road smoothly, flattening slightly off-road
     const clampedLat = THREE.MathUtils.clamp(lateralOffset, -roadHalfWidth, roadHalfWidth);
     const groundY = sample.position.y + clampedLat * Math.sin(sample.banking);
 
     let guardrailHit: -1 | 0 | 1 = 0;
-    const guardrailLimit = roadHalfWidth + GUARDRAIL_OFFSET_FROM_ROAD;
+    const fallTheme = Boolean(this.def.theme.fallOnNoGuardrail);
+    const guardrailLimit = roadHalfWidth + (fallTheme ? 1.4 : GUARDRAIL_OFFSET_FROM_ROAD);
 
     if (lateralOffset < -guardrailLimit && sample.guardrailLeft) {
       guardrailHit = -1;
@@ -160,13 +171,17 @@ export class TrackMath {
     }
 
     let surface: SurfaceType = 'asphalt';
-    if (absLat > roadHalfWidth + this.def.offroadMargin) {
+    const fellOffLeft = fallTheme && !sample.guardrailLeft && lateralOffset < -(roadHalfWidth + 1.8);
+    const fellOffRight = fallTheme && !sample.guardrailRight && lateralOffset > roadHalfWidth + 1.8;
+
+    if (fellOffLeft || fellOffRight || absLat > roadHalfWidth + this.def.offroadMargin) {
       surface = 'out_of_bounds';
     } else if (absLat > curbHalfWidth) {
       surface = 'offroad';
     }
 
     const isOnBoostPad = this.checkBoostPads(sample.t, lateralOffset);
+    const rampLaunchVelY = this.checkRamps(sample.t, lateralOffset);
 
     return {
       sampleIndex: bestIdx,
@@ -178,6 +193,7 @@ export class TrackMath {
       guardrailHit,
       guardrailLimit,
       isOnBoostPad,
+      rampLaunchVelY,
     };
   }
 
@@ -193,5 +209,19 @@ export class TrackMath {
       }
     }
     return false;
+  }
+
+  private checkRamps(t: number, lateralOffset: number): number {
+    const ramps: RampDef[] = this.def.ramps;
+    for (let i = 0; i < ramps.length; i++) {
+      const r = ramps[i];
+      let dt = Math.abs(t - r.t);
+      if (dt > 0.5) dt = 1 - dt;
+      const alongDist = dt * this.totalLength;
+      if (alongDist <= r.length * 0.5 && Math.abs(lateralOffset - r.lateralOffset) <= r.width * 0.55) {
+        return r.launchVelY;
+      }
+    }
+    return 0;
   }
 }

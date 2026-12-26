@@ -167,6 +167,14 @@ export class HUD {
     };
   }
 
+  public setVisible(visible: boolean): void {
+    this.root.style.display = visible ? 'block' : 'none';
+  }
+
+  public setTrack(trackMath: TrackMath): void {
+    this.mapBounds = this.computeMapBounds(trackMath);
+  }
+
   public update(
     player: RacerEntry,
     race: RaceManager,
@@ -176,6 +184,7 @@ export class HUD {
     bannerText: string,
     bannerSub: string,
     bannerColor: string,
+    hideFinishPanel = true,
   ): void {
     const st = player.physics.state;
 
@@ -186,6 +195,8 @@ export class HUD {
     this.timeEl.textContent = formatTime(player.finished ? player.finishTime : race.raceTime);
     this.coinsEl.textContent = `${st.coins}/10`;
     this.rankEl.textContent = `${player.rank}°`;
+    const rankTotalEl = this.root.querySelector('.rank-total');
+    if (rankTotalEl) rankTotalEl.textContent = `/ ${race.racers.length}`;
     this.speedEl.textContent = String(Math.round(Math.abs(st.speed) * 3.6));
 
     // Item Box (roulette / held item / shield / charges)
@@ -249,21 +260,26 @@ export class HUD {
     } else if (st.stallTimer > 0) {
       this.statusEl.textContent = 'STALLO!';
       this.statusEl.style.color = '#ef4444';
+    } else if (st.airborneFromRamp) {
+      this.statusEl.textContent = st.trickPerformed ? 'TRICK OK!' : 'PREMI HOP!';
+      this.statusEl.style.color = st.trickPerformed ? '#facc15' : '#38bdf8';
     } else if (st.boostTimer > 0) {
       const label =
-        st.boostKind === 'nitro'
-          ? 'NITRO TURBO!'
-          : st.boostKind === 'slipstream'
-            ? 'SCIA TURBO!'
-            : st.boostKind === 'rocket'
-              ? 'ROCKET START!'
-              : st.boostKind === 'pad'
-                ? 'BOOST PAD!'
-                : st.boostKind === 'mini3'
-                  ? 'ULTRA MINI-TURBO!'
-                  : st.boostKind === 'mini2'
-                    ? 'SUPER MINI-TURBO!'
-                    : 'MINI-TURBO!';
+        st.boostKind === 'trick'
+          ? 'TRICK BOOST!'
+          : st.boostKind === 'nitro'
+            ? 'NITRO TURBO!'
+            : st.boostKind === 'slipstream'
+              ? 'SCIA TURBO!'
+              : st.boostKind === 'rocket'
+                ? 'ROCKET START!'
+                : st.boostKind === 'pad'
+                  ? 'BOOST PAD!'
+                  : st.boostKind === 'mini3'
+                    ? 'ULTRA MINI-TURBO!'
+                    : st.boostKind === 'mini2'
+                      ? 'SUPER MINI-TURBO!'
+                      : 'MINI-TURBO!';
       this.statusEl.textContent = label;
       this.statusEl.style.color = st.boostKind === 'mini3' ? '#c084fc' : '#38bdf8';
     } else if (st.slipstreamProgress > 0.1) {
@@ -281,7 +297,7 @@ export class HUD {
       this.statusEl.textContent = '';
     }
 
-    // Center banner (countdown / final lap / pause)
+    // Center banner
     if (bannerText) {
       this.bannerEl.classList.add('visible');
       this.bannerMainEl.textContent = bannerText;
@@ -291,8 +307,8 @@ export class HUD {
       this.bannerEl.classList.remove('visible');
     }
 
-    // Finish panel
-    if (player.finished) {
+    // Finish panel (only shown for Single Race)
+    if (player.finished && !hideFinishPanel) {
       this.finishPanelEl.classList.add('visible');
       const sorted = [...race.racers].sort((a, b) => a.rank - b.rank);
       this.finishListEl.innerHTML = sorted

@@ -1,9 +1,10 @@
 import './style.css';
-import { CHARACTERS } from './data/characters';
-import { CIRCUITO_SOLARE } from './data/tracks';
+import * as THREE from 'three';
+import { CHARACTERS, type CharacterDef } from './data/characters';
+import { TRACKS } from './data/tracks';
 import { InputManager } from './input/InputManager';
 import { TrackMath } from './game/TrackMath';
-import { TrackBuilder } from './game/TrackBuilder';
+import { TrackBuilder, type BuiltTrack } from './game/TrackBuilder';
 import { KartPhysics } from './game/KartPhysics';
 import { AIController } from './game/AIController';
 import { RaceManager, type RacerEntry } from './game/RaceManager';
@@ -11,67 +12,149 @@ import { ItemSystem } from './game/ItemSystem';
 import { KartMesh } from './render/KartMesh';
 import { SceneManager } from './render/SceneManager';
 import { HUD } from './ui/HUD';
+import { Menus, getBestTime, saveBestTime, type GameMode, type StandingRow } from './ui/Menus';
 
-type GamePhase = 'COUNTDOWN' | 'RACING' | 'PAUSED' | 'FINISHED';
+type AppState = 'MENU' | 'COUNTDOWN' | 'RACING' | 'PAUSED' | 'POST_RACE';
 
 const FIXED_DT = 1 / 60;
 const COUNTDOWN_DURATION = 3.0;
 const ROCKET_WINDOW_SEC = 0.72;
+const GP_POINTS = [15, 12, 10, 8, 6, 4] as const;
 
 const appEl = document.getElementById('app')!;
 const inputManager = new InputManager();
-const trackMath = new TrackMath(CIRCUITO_SOLARE);
-const sceneManager = new SceneManager(appEl, CIRCUITO_SOLARE.theme);
-const builtTrack = TrackBuilder.build(trackMath);
-sceneManager.scene.add(builtTrack.group);
+const sceneManager = new SceneManager(appEl, TRACKS[0].theme);
+const worldGroup = new THREE.Group();
+sceneManager.scene.add(worldGroup);
 
-const raceManager = new RaceManager(trackMath);
-sceneManager.scene.add(raceManager.coinGroup);
+let trackMath = new TrackMath(TRACKS[0]);
+let builtTrack: BuiltTrack = TrackBuilder.build(trackMath);
+worldGroup.add(builtTrack.group);
 
-const itemSystem = new ItemSystem(trackMath);
-sceneManager.scene.add(itemSystem.group);
+let raceManager = new RaceManager(trackMath);
+let itemSystem = new ItemSystem(trackMath, true);
+let kartMeshes: KartMesh[] = [];
+let aiControllers = new Map<string, AIController>();
+let allPhysics: KartPhysics[] = [];
+let playerRacer!: RacerEntry;
 
-const kartMeshes: KartMesh[] = [];
-const aiControllers = new Map<string, AIController>();
-const allPhysics: KartPhysics[] = [];
-
-// Spawn 6 racers (Player = Volt, 5 CPUs = Pip, Kora, Nyx, Rex, Bram)
-CHARACTERS.forEach((char, idx) => {
-  const isPlayer = idx === 0;
-  const physics = new KartPhysics(trackMath, char.stats, char.perkId);
-  const mesh = new KartMesh(char.palette);
-  sceneManager.scene.add(mesh.root);
-  kartMeshes.push(mesh);
-  allPhysics.push(physics);
-  raceManager.addRacer(char, isPlayer, physics);
-  if (!isPlayer) {
-    aiControllers.set(char.id, new AIController(idx));
-  }
-});
-
-itemSystem.registerRacers(raceManager.racers);
-
-const playerRacer: RacerEntry = raceManager.racers[0];
 const hud = new HUD(appEl, trackMath);
+hud.setVisible(false);
+const menus = new Menus(appEl);
 
-let phase: GamePhase = 'COUNTDOWN';
+let appState: AppState = 'MENU';
+let currentMode: GameMode = 'gp';
+let currentCharIdx = 0;
+let currentTrackIdx = 0;
+let gpRaceIdx = 0;
+let gpPointsMap = new Map<string, number>();
+
 let countdownTimer = COUNTDOWN_DURATION;
 let accelTooEarly = false;
 let goBannerTimer = 0;
 let goBannerSub = '';
 let goBannerColor = '#22c55e';
+let menuOrbitAngle = 0;
 
-function restartRace(): void {
+function clearWorld(): void {
+  while (worldGroup.children.length > 0) {
+    worldGroup.remove(worldGroup.children[0]);
+  }
+  kartMeshes = [];
+  aiControllers.clear();
+  allPhysics = [];
+}
+
+function loadRace(mode: GameMode, charIdx: number, trackIdx: number): void {
+  clearWorld();
+  currentMode = mode;
+  currentCharIdx = charIdx;
+  currentTrackIdx = trackIdx;
+
+  const trackDef = TRACKS[trackIdx];
+  sceneManager.applyTheme(trackDef.theme);
+  sceneManager.resetCamera();
+
+  trackMath = new TrackMath(trackDef);
+  builtTrack = TrackBuilder.build(trackMath);
+  worldGroup.add(builtTrack.group);
+
+  raceManager = new RaceManager(trackMath);
+  worldGroup.add(raceManager.coinGroup);
+
+  const isTT = mode === 'timetrial';
+  itemSystem = new ItemSystem(trackMath, !isTT);
+  worldGroup.add(itemSystem.group);
+
+  // Player character first, followed by the remaining 5 characters as CPU (unless Time Trial)
+  const playerChar = CHARACTERS[charIdx];
+  const roster: CharacterDef[] = isTT
+    ? [playerChar]
+    : [playerChar, ...CHARACTERS.filter((_, i) => i !== charIdx)];
+
+  roster.forEach((char, idx) => {
+    const isPlayer = idx === 0;
+    const physics = new KartPhysics(trackMath, char.stats, char.perkId);
+    const mesh = new KartMesh(char.palette);
+    worldGroup.add(mesh.root);
+    kartMeshes.push(mesh);
+    allPhysics.push(physics);
+    raceManager.addRacer(char, isPlayer, physics);
+    if (!isPlayer) {
+      aiControllers.set(char.id, new AIController(idx));
+    }
+  });
+
+  itemSystem.registerRacers(raceManager.racers);
+  playerRacer = raceManager.racers[0];
+
   raceManager.reset(trackMath);
   itemSystem.reset();
-  phase = 'COUNTDOWN';
+  if (isTT) {
+    // Time Trial starts with 3 Nitro Cells
+    itemSystem.giveItem(playerRacer.id, 'triple_nitro');
+  }
+
+  hud.setTrack(trackMath);
+  hud.setVisible(true);
+  menus.show('none');
+
+  appState = 'COUNTDOWN';
   countdownTimer = COUNTDOWN_DURATION;
   accelTooEarly = false;
   goBannerTimer = 0;
   goBannerSub = '';
 }
 
-restartRace();
+function finishRace(): void {
+  appState = 'POST_RACE';
+
+  if (currentMode === 'timetrial') {
+    const time = playerRacer.finishTime;
+    const isRecord = saveBestTime(TRACKS[currentTrackIdx].id, time);
+    const best = getBestTime(TRACKS[currentTrackIdx].id);
+    menus.showTimeTrialFinish(TRACKS[currentTrackIdx].name, time, best, isRecord);
+    return;
+  }
+
+  if (currentMode === 'gp') {
+    const standings: StandingRow[] = raceManager.racers.map((r) => {
+      const pts = GP_POINTS[Math.min(GP_POINTS.length - 1, Math.max(0, r.rank - 1))];
+      const total = (gpPointsMap.get(r.id) ?? 0) + pts;
+      gpPointsMap.set(r.id, total);
+      return {
+        character: r.character,
+        isPlayer: r.isPlayer,
+        lastRank: r.rank,
+        lastPoints: pts,
+        totalPoints: total,
+        finishTime: r.finishTime,
+      };
+    });
+    const isFinal = gpRaceIdx >= TRACKS.length - 1;
+    menus.showGpResults(standings, gpRaceIdx, isFinal);
+  }
+}
 
 let accumulator = 0;
 let lastTime = performance.now();
@@ -79,17 +162,63 @@ let lastTime = performance.now();
 function stepFixed(dt: number): void {
   const input = inputManager.poll();
 
-  if (input.restartPressed || (phase === 'FINISHED' && input.pausePressed)) {
-    restartRace();
+  // Menu / Pause / Post-race navigation
+  if (appState === 'MENU' || appState === 'PAUSED' || (appState === 'POST_RACE' && menus.screen !== 'none')) {
+    const action = menus.update(input);
+    if (action) {
+      if (action.type === 'start_race') {
+        gpRaceIdx = 0;
+        gpPointsMap.clear();
+        loadRace(action.mode ?? 'gp', action.characterIndex ?? 0, action.trackIndex ?? 0);
+      } else if (action.type === 'resume') {
+        appState = 'RACING';
+      } else if (action.type === 'restart') {
+        loadRace(currentMode, currentCharIdx, currentTrackIdx);
+      } else if (action.type === 'next_gp_race') {
+        gpRaceIdx += 1;
+        loadRace('gp', currentCharIdx, gpRaceIdx);
+      } else if (action.type === 'to_main') {
+        appState = 'MENU';
+        hud.setVisible(false);
+        menus.show('main');
+      }
+    }
+
+    if (appState === 'MENU') {
+      // Gentle scenic camera orbit over Circuito Solare behind the main menu
+      menuOrbitAngle += dt * 0.16;
+      sceneManager.camera.position.set(
+        95 + Math.cos(menuOrbitAngle) * 165,
+        58,
+        15 + Math.sin(menuOrbitAngle) * 165,
+      );
+      sceneManager.camera.lookAt(95, 2, 15);
+    }
     return;
   }
 
-  if (input.pausePressed && (phase === 'RACING' || phase === 'PAUSED')) {
-    phase = phase === 'PAUSED' ? 'RACING' : 'PAUSED';
+  // Single-race finish restart / back to menu
+  if (appState === 'POST_RACE' && currentMode === 'single') {
+    if (input.restartPressed || input.menuConfirm) {
+      loadRace('single', currentCharIdx, currentTrackIdx);
+      return;
+    }
+    if (input.menuBack || input.pausePressed) {
+      appState = 'MENU';
+      hud.setVisible(false);
+      menus.show('main');
+      return;
+    }
   }
 
-  if (phase === 'PAUSED') {
-    hud.update(playerRacer, raceManager, itemSystem, trackMath, input, 'PAUSA', 'Premi Start / Esc per riprendere', '#f8fafc');
+  if (input.restartPressed) {
+    loadRace(currentMode, currentCharIdx, currentTrackIdx);
+    return;
+  }
+
+  if (input.pausePressed && appState === 'RACING') {
+    appState = 'PAUSED';
+    menus.show('pause');
     return;
   }
 
@@ -97,7 +226,7 @@ function stepFixed(dt: number): void {
   let bannerSub = '';
   let bannerColor = '#ffffff';
 
-  if (phase === 'COUNTDOWN') {
+  if (appState === 'COUNTDOWN') {
     countdownTimer -= dt;
     if (countdownTimer > ROCKET_WINDOW_SEC && input.accelerate > 0.35) {
       accelTooEarly = true;
@@ -107,9 +236,9 @@ function stepFixed(dt: number): void {
       const digit = Math.ceil(countdownTimer);
       bannerText = String(digit);
       bannerColor = digit === 1 ? '#facc15' : '#f8fafc';
-      bannerSub = accelTooEarly ? 'Troppo presto!' : digit === 1 ? 'Accelera ORA!' : 'Preparati...';
+      bannerSub = accelTooEarly ? 'Troppo presto!' : digit === 1 ? 'Accelera ORA!' : TRACKS[currentTrackIdx].name;
     } else {
-      phase = 'RACING';
+      appState = 'RACING';
       goBannerTimer = 1.1;
       if (input.accelerate > 0.35 && !accelTooEarly) {
         playerRacer.physics.applyBoost(1.2, 1.3, 'rocket');
@@ -135,10 +264,9 @@ function stepFixed(dt: number): void {
     bannerColor = '#facc15';
   }
 
-  const canMove = phase === 'RACING' || phase === 'FINISHED';
+  const canMove = appState === 'RACING' || appState === 'POST_RACE';
   const allStates = allPhysics.map((p) => p.state);
 
-  // Step all 6 karts
   for (let i = 0; i < raceManager.racers.length; i++) {
     const r = raceManager.racers[i];
     if (r.isPlayer && !r.finished) {
@@ -159,7 +287,6 @@ function stepFixed(dt: number): void {
     }
   }
 
-  // Slipstream, items & kart-to-kart weight collisions
   if (canMove) {
     for (let i = 0; i < allPhysics.length; i++) {
       allPhysics[i].updateSlipstream(dt, allPhysics);
@@ -169,11 +296,11 @@ function stepFixed(dt: number): void {
 
   itemSystem.step(dt, raceManager.racers, input, trackMath, canMove);
   raceManager.step(dt, trackMath, canMove);
-  if (playerRacer.finished && phase === 'RACING') {
-    phase = 'FINISHED';
+
+  if (playerRacer.finished && appState === 'RACING') {
+    finishRace();
   }
 
-  // Sync 3D meshes & player effects/camera
   for (let i = 0; i < raceManager.racers.length; i++) {
     kartMeshes[i].sync(raceManager.racers[i].physics.state, dt);
   }
@@ -184,7 +311,17 @@ function stepFixed(dt: number): void {
     tex.offset.y -= dt * 1.8;
   }
 
-  hud.update(playerRacer, raceManager, itemSystem, trackMath, input, bannerText, bannerSub, bannerColor);
+  hud.update(
+    playerRacer,
+    raceManager,
+    itemSystem,
+    trackMath,
+    input,
+    bannerText,
+    bannerSub,
+    bannerColor,
+    currentMode !== 'single',
+  );
 }
 
 function animate(now: number): void {
