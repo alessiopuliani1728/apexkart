@@ -25,8 +25,8 @@ export interface InputState {
   gamepadName: string;
 }
 
-const STICK_DEADZONE = 0.15;
-const STICK_EXPONENT = 1.5;
+const STICK_DEADZONE = 0.12;
+const STICK_EXPONENT = 1.25;
 
 function applyStickCurve(raw: number): number {
   const abs = Math.abs(raw);

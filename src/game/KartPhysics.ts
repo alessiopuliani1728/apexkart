@@ -24,22 +24,28 @@ export interface KartStats {
 
 export interface KartState {
   position: THREE.Vector3;
-  yaw: number;
+  yaw: number; // Chassis heading (nose direction)
+  moveYaw: number; // True velocity / travel direction (separated during Hop & Drift)
   speed: number;
   maxSpeed: number;
   steerVisual: number;
   hopY: number;
   hopVelY: number;
+  landingSquash: number; // 0..1 spring compression on landing
   airborneFromRamp: boolean;
   trickWindowTimer: number;
   trickPerformed: boolean;
   trickSpin: number;
   driftDir: -1 | 0 | 1;
-  driftCharge: number; // MK8D units (0..840+)
+  driftCharge: number; // MK8D units (0..480+)
   driftLevel: 0 | 1 | 2 | 3;
   driftLevelJustUp: 0 | 1 | 2 | 3; // set for 1 frame on tier upgrade for spark burst
   driftGraceTimer: number; // allows steering slightly after hop press to lock drift
-  visualYawOffset: number;
+  driftSlipTimer: number; // Stage 2 slip-in timer on drift entry
+  postDriftTimer: number; // Stage 4 smooth grip recovery after releasing drift
+  visualYawOffset: number; // Angle difference between body heading and moveYaw
+  roadPitch: number;
+  roadRoll: number;
   boostTimer: number;
   boostMult: number;
   boostKind: BoostKind;
@@ -66,9 +72,9 @@ const BRAKE_DECEL = 48;
 const COAST_DECEL = 16;
 const REVERSE_MAX = -13;
 const OFFROAD_SPEED_MULT = 0.55;
-// Crisp Mario Kart 8 Deluxe hop (~0.23s airtime)
-const HOP_IMPULSE = 5.2;
-const GRAVITY = 42;
+// Crisp Mario Kart 8 Deluxe hop (~0.22s airtime)
+const HOP_IMPULSE = 5.0;
+const GRAVITY = 44;
 const RAMP_GRAVITY = 28;
 
 // Lowered responsive Mini-Turbo thresholds (even a tiny drift gives a proportional boost!)
@@ -76,6 +82,10 @@ const MIN_MICRO_DRIFT_CHARGE = 25; // ~0.12s minimum for a small proportional bo
 const DRIFT_THRESHOLDS = [75, 240, 480] as const; // Blu (~0.25s), Arancio (~0.8s), Viola (~1.6s)
 const MINI_TURBO_DURATION = [0.65, 1.35, 2.20] as const;
 const MINI_TURBO_MULT = [1.24, 1.32, 1.40] as const;
+
+function wrapAngle(a: number): number {
+  return Math.atan2(Math.sin(a), Math.cos(a));
+}
 
 export class KartPhysics {
   public readonly state: KartState;
@@ -90,11 +100,13 @@ export class KartPhysics {
     this.state = {
       position: start.position.clone(),
       yaw: start.yaw,
+      moveYaw: start.yaw,
       speed: 0,
       maxSpeed: BASE_MAX_SPEED,
       steerVisual: 0,
       hopY: 0,
       hopVelY: 0,
+      landingSquash: 0,
       airborneFromRamp: false,
       trickWindowTimer: 0,
       trickPerformed: false,
@@ -104,7 +116,11 @@ export class KartPhysics {
       driftLevel: 0,
       driftLevelJustUp: 0,
       driftGraceTimer: 0,
+      driftSlipTimer: 0,
+      postDriftTimer: 0,
       visualYawOffset: 0,
+      roadPitch: 0,
+      roadRoll: 0,
       boostTimer: 0,
       boostMult: 1,
       boostKind: 'none',
@@ -142,11 +158,14 @@ export class KartPhysics {
     const s = this.state;
     s.position.copy(sample.position).addScaledVector(sample.right, lateral);
     s.position.y += 0.05;
-    s.yaw = Math.atan2(-sample.tangent.x, -sample.tangent.z);
+    const startYaw = Math.atan2(-sample.tangent.x, -sample.tangent.z);
+    s.yaw = startYaw;
+    s.moveYaw = startYaw;
     s.speed = 0;
     s.steerVisual = 0;
     s.hopY = 0;
     s.hopVelY = 0;
+    s.landingSquash = 0;
     s.airborneFromRamp = false;
     s.trickWindowTimer = 0;
     s.trickPerformed = false;
@@ -156,7 +175,11 @@ export class KartPhysics {
     s.driftLevel = 0;
     s.driftLevelJustUp = 0;
     s.driftGraceTimer = 0;
+    s.driftSlipTimer = 0;
+    s.postDriftTimer = 0;
     s.visualYawOffset = 0;
+    s.roadPitch = 0;
+    s.roadRoll = 0;
     s.boostTimer = 0;
     s.boostMult = 1;
     s.boostKind = 'none';
@@ -244,6 +267,9 @@ export class KartPhysics {
   ): void {
     const s = this.state;
     s.driftLevelJustUp = 0;
+    s.landingSquash = Math.max(0, s.landingSquash - dt * 5.5);
+    s.driftSlipTimer = Math.max(0, s.driftSlipTimer - dt);
+    s.postDriftTimer = Math.max(0, s.postDriftTimer - dt);
     s.cameraShake = Math.max(0, s.cameraShake - dt * 3.5);
     if (s.invulnerableTimer > 0) s.invulnerableTimer = Math.max(0, s.invulnerableTimer - dt);
     if (this.boostPadCooldown > 0) this.boostPadCooldown = Math.max(0, this.boostPadCooldown - dt);
@@ -256,12 +282,17 @@ export class KartPhysics {
         const cp = trackMath.samples[s.lastValidSampleIndex];
         s.position.copy(cp.position);
         s.position.y += 0.1;
-        s.yaw = Math.atan2(-cp.tangent.x, -cp.tangent.z);
+        const cpYaw = Math.atan2(-cp.tangent.x, -cp.tangent.z);
+        s.yaw = cpYaw;
+        s.moveYaw = cpYaw;
         s.hopY = 0;
         s.hopVelY = 0;
         s.driftDir = 0;
         s.driftCharge = 0;
         s.driftLevel = 0;
+        s.driftSlipTimer = 0;
+        s.postDriftTimer = 0;
+        s.visualYawOffset = 0;
         s.slipstreamTimer = 0;
         s.slipstreamProgress = 0;
         s.invulnerableTimer = 1.5;
@@ -289,8 +320,8 @@ export class KartPhysics {
     if (s.spinoutTimer > 0) {
       s.spinoutTimer = Math.max(0, s.spinoutTimer - dt);
       s.speed = THREE.MathUtils.lerp(s.speed, 6, dt * 5);
-      const fwdX = -Math.sin(s.yaw);
-      const fwdZ = -Math.cos(s.yaw);
+      const fwdX = -Math.sin(s.moveYaw);
+      const fwdZ = -Math.cos(s.moveYaw);
       s.position.x += fwdX * s.speed * dt;
       s.position.z += fwdZ * s.speed * dt;
       const q = trackMath.querySurface(s.position, s.sampleIndex);
@@ -345,50 +376,49 @@ export class KartPhysics {
       }
     }
 
-    // Hop & Drift logic
+    // Hop & Drift state machine (Stages 1-4)
     this.updateHopAndDrift(dt, input);
 
-    // Steering & yaw update
+    // 2-Vector Mario Kart 8 Deluxe Steering (moveYaw vs body yaw)
     const speedFactor = THREE.MathUtils.clamp(Math.abs(s.speed) / 14, 0, 1);
     const reverseSign = s.speed >= -0.1 ? 1 : -1;
     const manMult = 0.92 + (s.stats.man - 1) * 0.05;
 
     if (s.driftDir !== 0) {
-      // Wide, controllable cornering arc:
-      // inward = -1 (sottosterzo: widens almost straight + gentle outward drift)
-      // inward =  0 (neutral: smooth medium curve)
-      // inward = +1 (sovrasterzo: rear swings out and bites tightly into the apex)
-      const inward = input.steer * s.driftDir; // -1..+1
-      const baseDriftTurn = 0.88 * manMult;
-      const turnMult = inward < 0 ? 1.0 + 0.88 * inward : 1.0 + 0.85 * inward; // 0.12x .. 1.0x .. 1.85x
+      // Stage 2 (Slip-In) & Stage 3 (Active Drift: Understeer <-> Oversteer)
+      const inward = input.steer * s.driftDir; // -1 understeer (wide) .. +1 oversteer (tight)
+      const baseDriftTurn = 0.84 * manMult;
+      const turnMult = inward < 0 ? 1.0 + 0.92 * inward : 1.0 + 0.75 * inward; // 0.08x .. 1.0x .. 1.75x
+      const slipInFactor = s.driftSlipTimer > 0 ? 0.55 : 1.0; // Initial lateral slide on landing
       const brakeTighten = input.brake > 0.15 ? 1.18 : 1.0;
       if (input.brake > 0.15 && input.accelerate > 0.05) {
         s.speed = Math.max(16, s.speed - 14 * input.brake * dt);
       }
-      const driftTurnRate = baseDriftTurn * turnMult * brakeTighten;
-      s.yaw -= s.driftDir * driftTurnRate * speedFactor * dt;
+      const driftTurnRate = baseDriftTurn * turnMult * slipInFactor * brakeTighten;
+      s.moveYaw -= s.driftDir * driftTurnRate * speedFactor * dt;
 
-      // Visual slip angle clearly reflects understeer (straighter) vs oversteer (rear kicks out)
-      const targetSlip = -s.driftDir * (0.28 + 0.20 * inward);
-      s.visualYawOffset = THREE.MathUtils.lerp(s.visualYawOffset, targetSlip, dt * 11);
-
-      // Subtle lateral slide: pushes outward in understeer, pulls inward on oversteer bite
-      const rightX = Math.cos(s.yaw);
-      const rightZ = -Math.sin(s.yaw);
-      const lateralSlide = -s.driftDir * (0.14 - 0.18 * inward) * s.speed * 0.22;
-      s.position.x += rightX * lateralSlide * dt;
-      s.position.z += rightZ * lateralSlide * dt;
+      // Chassis nose leads moveYaw: straighter in understeer (0.10 rad), rear kicks out in oversteer (0.50 rad)
+      const targetSlip = -s.driftDir * (0.30 + 0.20 * inward);
+      s.visualYawOffset = THREE.MathUtils.lerp(s.visualYawOffset, targetSlip, dt * 10);
+      s.yaw = s.moveYaw + s.visualYawOffset;
+    } else if (s.hopY > 0.02 && !s.airborneFromRamp) {
+      // Stage 1 (Hop): keep travel inertia (moveYaw) while chassis pre-rotates slightly (Alignment/Counter Hop)
+      s.yaw -= input.steer * 1.4 * manMult * speedFactor * dt;
+      s.moveYaw += wrapAngle(s.yaw - s.moveYaw) * Math.min(1, dt * 3.5);
+      s.visualYawOffset = wrapAngle(s.yaw - s.moveYaw);
     } else {
-      const normalTurnRate = 1.95 * manMult;
+      // Stage 0 (Normal) & Stage 4 (Post-Drift smooth grip recovery)
+      const normalTurnRate = 1.92 * manMult;
       s.yaw -= input.steer * normalTurnRate * speedFactor * reverseSign * dt;
-      const hopLean = s.hopY > 0.02 ? -input.steer * 0.2 : 0;
-      s.visualYawOffset = THREE.MathUtils.lerp(s.visualYawOffset, hopLean, dt * 12);
+      const grip = s.postDriftTimer > 0 ? 6.5 : 16.0;
+      s.moveYaw += wrapAngle(s.yaw - s.moveYaw) * Math.min(1, dt * grip);
+      s.visualYawOffset = wrapAngle(s.yaw - s.moveYaw);
     }
     s.steerVisual = THREE.MathUtils.lerp(s.steerVisual, input.steer, dt * 12);
 
-    // Advance world position
-    const fwdX = -Math.sin(s.yaw);
-    const fwdZ = -Math.cos(s.yaw);
+    // Advance world position along true travel direction (moveYaw)
+    const fwdX = -Math.sin(s.moveYaw);
+    const fwdZ = -Math.cos(s.moveYaw);
     s.position.x += fwdX * s.speed * dt;
     s.position.z += fwdZ * s.speed * dt;
 
@@ -445,8 +475,9 @@ export class KartPhysics {
       s.position.z = corrected.z;
 
       const tangentYaw = Math.atan2(-q.sample.tangent.x, -q.sample.tangent.z);
-      const angleDiff = Math.atan2(Math.sin(tangentYaw - s.yaw), Math.cos(tangentYaw - s.yaw));
-      s.yaw += angleDiff * Math.min(1, dt * 8);
+      const angleDiff = wrapAngle(tangentYaw - s.moveYaw);
+      s.moveYaw += angleDiff * Math.min(1, dt * 8);
+      s.yaw = s.moveYaw + s.visualYawOffset;
       s.speed *= 0.94;
       s.cameraShake = Math.max(s.cameraShake, 0.22);
     }
@@ -461,8 +492,13 @@ export class KartPhysics {
       return;
     }
 
-    // Vertical positioning (road height + hop)
+    // Vertical positioning (road height + hop) & smooth terrain pitch/banking
     s.position.y = q.groundY + s.hopY;
+    const alignDot = fwdX * q.sample.tangent.x + fwdZ * q.sample.tangent.z;
+    const targetPitch = s.hopY > 0.05 ? 0 : Math.asin(THREE.MathUtils.clamp(q.sample.tangent.y * alignDot, -0.45, 0.45));
+    const targetRoll = s.hopY > 0.05 ? 0 : -q.sample.banking * alignDot;
+    s.roadPitch = THREE.MathUtils.lerp(s.roadPitch, targetPitch, dt * 10);
+    s.roadRoll = THREE.MathUtils.lerp(s.roadRoll, targetRoll, dt * 10);
   }
 
   public updateSlipstream(dt: number, allKarts: KartPhysics[]): void {
@@ -584,6 +620,7 @@ export class KartPhysics {
       if (s.hopY <= 0) {
         s.hopY = 0;
         s.hopVelY = 0;
+        s.landingSquash = s.airborneFromRamp ? 1.0 : 0.65;
         if (s.airborneFromRamp && s.trickPerformed) {
           this.applyBoost(0.7, 1.28, 'trick');
         }
@@ -597,19 +634,21 @@ export class KartPhysics {
           s.driftCharge = 0;
           s.driftLevel = 0;
           s.driftGraceTimer = 0;
+          s.driftSlipTimer = 0.18;
         }
       }
     } else if (s.driftDir === 0 && s.driftGraceTimer > 0 && input.driftHeld && Math.abs(input.steer) > 0.14 && s.speed > 10) {
-      // Grace window: pressing A slightly before tilting the stick still locks cleanly into drift
       s.driftDir = input.steer > 0 ? 1 : -1;
       s.driftCharge = 0;
       s.driftLevel = 0;
       s.driftGraceTimer = 0;
+      s.driftSlipTimer = 0.18;
     }
 
     if (s.driftDir !== 0) {
       if (!input.driftHeld || s.speed < 10) {
-        // Commensurate boost: even a short drift (>= 25 units) grants a proportional micro-turbo!
+        // Stage 4: Smooth post-drift grip recovery + commensurate Mini-Turbo
+        s.postDriftTimer = 0.24;
         const mtbBonus = 0.90 + (s.stats.mtb - 1) * 0.05;
         if (s.driftLevel > 0) {
           const idx = s.driftLevel - 1;

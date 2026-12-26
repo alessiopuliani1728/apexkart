@@ -155,9 +155,12 @@ export class KartMesh {
 
   public sync(state: KartState, dt: number): void {
     this.root.position.copy(state.position);
-    this.root.rotation.y = state.yaw;
+    this.root.rotation.order = 'YXZ';
+    this.root.rotation.y = state.moveYaw;
+    this.root.rotation.x = state.roadPitch;
+    this.root.rotation.z = state.roadRoll;
 
-    // Spinout visual rotation or deep MK8D drift slip angle
+    // Spinout visual rotation or real 2-vector drift slip angle (bodyYaw - moveYaw)
     if (state.spinoutTimer > 0) {
       this.bodyGroup.rotation.y += dt * 15;
     } else {
@@ -173,10 +176,12 @@ export class KartMesh {
       this.bodyGroup.rotation.x = THREE.MathUtils.lerp(this.bodyGroup.rotation.x, targetPitch, dt * 14);
     }
 
-    // EMP shrink scale (0.65x) vs normal (1.0x)
-    const targetScale = state.empTimer > 0 ? 0.65 : 1.0;
-    const curScale = this.root.scale.x;
-    this.root.scale.setScalar(THREE.MathUtils.lerp(curScale, targetScale, Math.min(1, dt * 10)));
+    // EMP shrink scale (0.65x) + subtle suspension squash on hop/ramp landing
+    const baseScale = state.empTimer > 0 ? 0.65 : 1.0;
+    const curScale = THREE.MathUtils.lerp(this.root.scale.x, baseScale, Math.min(1, dt * 10));
+    const squashY = 1 - state.landingSquash * 0.16;
+    const stretchXZ = 1 + state.landingSquash * 0.08;
+    this.root.scale.set(curScale * stretchXZ, curScale * squashY, curScale * stretchXZ);
 
     // Hyper Star rainbow glow on kart materials
     const starActive = state.starTimer > 0;

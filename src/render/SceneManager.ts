@@ -24,6 +24,7 @@ export class SceneManager {
   private particleCursor = 0;
   private readonly camPos = new THREE.Vector3(0, 6, 12);
   private readonly camLook = new THREE.Vector3(0, 1.5, 0);
+  private camYaw = 0;
   private initializedCamera = false;
 
   constructor(container: HTMLElement, theme: TrackTheme) {
@@ -166,23 +167,38 @@ export class SceneManager {
   }
 
   public updateCamera(state: KartState, lookBack: boolean, dt: number): void {
-    const sin = Math.sin(state.yaw);
-    const cos = Math.cos(state.yaw);
     const dirSign = lookBack ? -1 : 1;
 
-    const followDist = 8.4 + (state.boostTimer > 0 ? 1.0 : 0);
-    const followHeight = 3.8;
+    // Smoothly track true travel angle (moveYaw) with MK8D elastic lag during drift
+    if (!this.initializedCamera || lookBack) {
+      this.camYaw = state.moveYaw;
+    } else {
+      const yawDiff = Math.atan2(Math.sin(state.moveYaw - this.camYaw), Math.cos(state.moveYaw - this.camYaw));
+      const yawFollow = state.driftDir !== 0 ? 5.8 : 9.5;
+      this.camYaw += yawDiff * (1 - Math.exp(-yawFollow * dt));
+    }
+
+    const sin = Math.sin(this.camYaw);
+    const cos = Math.cos(this.camYaw);
+    const rightX = cos;
+    const rightZ = -sin;
+
+    // Subtle outward shift during drift so the sliding kart & rear sparks are framed cleanly
+    const driftShift = !lookBack && state.driftDir !== 0 ? -state.driftDir * 1.15 : 0;
+    const boostPull = state.boostTimer > 0 || state.starTimer > 0 ? 1.4 : 0;
+    const followDist = 8.2 + boostPull;
+    const followHeight = 3.75;
 
     const desiredPos = new THREE.Vector3(
-      state.position.x + sin * followDist * dirSign,
+      state.position.x + sin * followDist * dirSign + rightX * driftShift,
       state.position.y + followHeight,
-      state.position.z + cos * followDist * dirSign,
+      state.position.z + cos * followDist * dirSign + rightZ * driftShift,
     );
 
     const desiredLook = new THREE.Vector3(
-      state.position.x - sin * 6.0 * dirSign,
+      state.position.x - sin * 6.5 * dirSign,
       state.position.y + 1.45,
-      state.position.z - cos * 6.0 * dirSign,
+      state.position.z - cos * 6.5 * dirSign,
     );
 
     if (!this.initializedCamera || lookBack) {
@@ -190,9 +206,9 @@ export class SceneManager {
       this.camLook.copy(desiredLook);
       this.initializedCamera = true;
     } else {
-      const alpha = 1 - Math.exp(-8.5 * dt);
+      const alpha = 1 - Math.exp(-9.5 * dt);
       this.camPos.lerp(desiredPos, alpha);
-      this.camLook.lerp(desiredLook, 1 - Math.exp(-12 * dt));
+      this.camLook.lerp(desiredLook, 1 - Math.exp(-13 * dt));
     }
 
     // Apply subtle camera shake on off-road / wall hit / stall
@@ -209,10 +225,11 @@ export class SceneManager {
 
     this.camera.lookAt(this.camLook);
 
-    // Dynamic FOV during boost
-    const targetFov = state.boostTimer > 0 ? BOOST_FOV : BASE_FOV;
+    // Dynamic FOV during boost (wider kick on Ultra Mini-Turbo)
+    const targetFov =
+      state.boostKind === 'mini3' ? 80 : state.boostTimer > 0 || state.starTimer > 0 ? BOOST_FOV : BASE_FOV;
     if (Math.abs(this.camera.fov - targetFov) > 0.05) {
-      this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, targetFov, 1 - Math.exp(-7 * dt));
+      this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, targetFov, 1 - Math.exp(-7.5 * dt));
       this.camera.updateProjectionMatrix();
     }
   }
