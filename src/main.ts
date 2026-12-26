@@ -9,6 +9,7 @@ import { KartPhysics } from './game/KartPhysics';
 import { AIController } from './game/AIController';
 import { RaceManager, type RacerEntry } from './game/RaceManager';
 import { ItemSystem } from './game/ItemSystem';
+import { DynamicObstacles } from './game/DynamicObstacles';
 import { KartMesh } from './render/KartMesh';
 import { SceneManager } from './render/SceneManager';
 import { SoundEngine } from './audio/SoundEngine';
@@ -41,6 +42,7 @@ worldGroup.add(builtTrack.group);
 
 let raceManager = new RaceManager(trackMath);
 let itemSystem = new ItemSystem(trackMath, true);
+let dynamicObstacles = new DynamicObstacles(trackMath);
 let kartMeshes: KartMesh[] = [];
 let aiControllers = new Map<string, AIController>();
 let allPhysics: KartPhysics[] = [];
@@ -104,6 +106,9 @@ function loadRace(mode: GameMode, charIdx: number, trackIdx: number): void {
   const isTT = mode === 'timetrial';
   itemSystem = new ItemSystem(trackMath, !isTT);
   worldGroup.add(itemSystem.group);
+
+  dynamicObstacles = new DynamicObstacles(trackMath);
+  worldGroup.add(dynamicObstacles.group);
 
   // Player character first, followed by the remaining 5 characters as CPU (unless Time Trial)
   const playerChar = CHARACTERS[charIdx];
@@ -338,6 +343,7 @@ function stepFixed(dt: number): void {
     KartPhysics.resolveKartCollisions(allPhysics);
   }
 
+  dynamicObstacles.step(dt, raceManager.racers, trackMath, canMove);
   itemSystem.step(dt, raceManager.racers, input, trackMath, canMove);
   raceManager.step(dt, trackMath, canMove);
 
@@ -348,6 +354,9 @@ function stepFixed(dt: number): void {
   if (pst.trickJustTriggered) sound.playTrickCheer();
   if (pst.gliding && !prevGliding) sound.playGliderOpen();
   prevGliding = pst.gliding;
+  if (itemSystem.hornJustTriggered) sound.playSonicHorn();
+  if (itemSystem.inkJustTriggered) sound.playInkSplash();
+  if (itemSystem.explosionJustTriggered) sound.playExplosion();
   if (pst.boostTimer > prevBoostTimer + 0.1) sound.playBoost(pst.boostKind === 'mini3' || pst.boostKind === 'nitro' || pst.boostKind === 'rocket');
   if (pst.coins > prevCoins) sound.playCoin();
   if (pst.spinoutTimer > prevSpinout + 0.1) sound.playHit();

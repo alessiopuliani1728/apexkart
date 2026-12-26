@@ -25,6 +25,9 @@ export class HUD {
   private readonly itemIconEl: HTMLSpanElement;
   private readonly itemNameEl: HTMLDivElement;
   private readonly itemChargesEl: HTMLSpanElement;
+  private readonly reserveBoxEl: HTMLDivElement;
+  private readonly reserveIconEl: HTMLSpanElement;
+  private readonly inkOverlayEl: HTMLDivElement;
   private readonly threatEl: HTMLDivElement;
   private readonly threatLabelEl: HTMLSpanElement;
   private readonly empFlashEl: HTMLDivElement;
@@ -56,12 +59,18 @@ export class HUD {
     this.root.innerHTML = `
       <div class="slipstream-lines" data-role="slip-lines"></div>
       <div class="emp-flash" data-role="emp-flash"></div>
+      <div class="ink-overlay" data-role="ink-overlay">
+        <div class="ink-splat s1"></div>
+        <div class="ink-splat s2"></div>
+        <div class="ink-splat s3"></div>
+        <div class="ink-splat s4"></div>
+      </div>
 
       <!-- Top-Left: MK8 Dual Circular Item Slots (Reserve + Active) -->
       <div class="hud-top-left">
         <div class="mk8-item-cluster">
-          <div class="item-circle reserve" title="Slot Riserva (Sprint 2)">
-            <span class="item-icon-sm">·</span>
+          <div class="item-circle reserve" data-role="reserve-box">
+            <span class="item-icon-sm" data-role="reserve-icon">·</span>
           </div>
           <div class="item-circle active" data-role="item-box">
             <span class="item-icon" data-role="item-icon">—</span>
@@ -140,6 +149,9 @@ export class HUD {
     this.itemIconEl = this.root.querySelector('[data-role="item-icon"]') as HTMLSpanElement;
     this.itemNameEl = this.root.querySelector('[data-role="item-name"]') as HTMLDivElement;
     this.itemChargesEl = this.root.querySelector('[data-role="item-charges"]') as HTMLSpanElement;
+    this.reserveBoxEl = this.root.querySelector('[data-role="reserve-box"]') as HTMLDivElement;
+    this.reserveIconEl = this.root.querySelector('[data-role="reserve-icon"]') as HTMLSpanElement;
+    this.inkOverlayEl = this.root.querySelector('[data-role="ink-overlay"]') as HTMLDivElement;
     this.threatEl = this.root.querySelector('[data-role="threat"]') as HTMLDivElement;
     this.threatLabelEl = this.root.querySelector('[data-role="threat-label"]') as HTMLSpanElement;
     this.empFlashEl = this.root.querySelector('[data-role="emp-flash"]') as HTMLDivElement;
@@ -259,6 +271,27 @@ export class HUD {
       this.itemChargesEl.textContent = '';
       this.itemNameEl.textContent = '';
     }
+
+    // MK8 Reserve Circular Slot
+    if (slot && slot.reserveItem) {
+      const rdef = ITEMS[slot.reserveItem];
+      this.reserveBoxEl.style.borderColor = rdef.color;
+      this.reserveIconEl.textContent = rdef.shortLabel;
+      this.reserveIconEl.style.color = rdef.color;
+    } else if (slot && slot.rouletteTimer > 0 && slot.pendingReserve) {
+      const rdef = ITEMS[slot.rouletteDisplay];
+      this.reserveBoxEl.style.borderColor = rdef.color;
+      this.reserveIconEl.textContent = rdef.shortLabel;
+      this.reserveIconEl.style.color = rdef.color;
+    } else {
+      this.reserveBoxEl.style.borderColor = 'rgba(255, 255, 255, 0.3)';
+      this.reserveIconEl.textContent = '·';
+      this.reserveIconEl.style.color = 'rgba(255, 255, 255, 0.35)';
+    }
+
+    // Ink Splash screen splats (dissolve slowly or instantly on boost)
+    const inkAlpha = Math.min(1, items.playerInkTimer / 2.2);
+    this.inkOverlayEl.style.opacity = inkAlpha > 0.02 ? String(inkAlpha * 0.92) : '0';
 
     // Circular red threat alert with downward arrow
     const hasThreat = items.incomingThreat !== 'none';

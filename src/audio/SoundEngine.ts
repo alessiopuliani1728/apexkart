@@ -204,6 +204,19 @@ export class SoundEngine {
     this.playTone(920, 0.42, 'sawtooth', 0.26, 110);
   }
 
+  public playSonicHorn(): void {
+    this.playTone(220, 0.38, 'sawtooth', 0.3, 440);
+    this.playTone(330, 0.38, 'square', 0.22, 660);
+  }
+
+  public playInkSplash(): void {
+    this.playTone(280, 0.22, 'triangle', 0.24, 90);
+  }
+
+  public playExplosion(): void {
+    this.playTone(130, 0.42, 'sawtooth', 0.32, 34);
+  }
+
   public playFinalLap(): void {
     [523, 659, 784, 1046].forEach((f, i) => {
       setTimeout(() => this.playTone(f, 0.14, 'triangle', 0.24), i * 90);

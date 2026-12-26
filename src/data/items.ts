@@ -3,10 +3,15 @@ export type ItemId =
   | 'triple_nitro'
   | 'slick_oil'
   | 'green_pulse'
+  | 'triple_pulse'
   | 'homing_seeker'
   | 'apex_drone'
   | 'hyper_star'
-  | 'emp_storm';
+  | 'emp_storm'
+  | 'sonic_horn'
+  | 'ink_splash'
+  | 'blast_bomb'
+  | 'coin_item';
 
 export interface ItemDef {
   id: ItemId;
@@ -16,6 +21,7 @@ export interface ItemDef {
   hex: number;
   charges: number;
   canShield: boolean;
+  orbiting?: boolean;
 }
 
 export const ITEMS: Record<ItemId, ItemDef> = {
@@ -55,6 +61,16 @@ export const ITEMS: Record<ItemId, ItemDef> = {
     charges: 1,
     canShield: true,
   },
+  triple_pulse: {
+    id: 'triple_pulse',
+    name: 'Triple Pulse',
+    shortLabel: '●●●',
+    color: '#10b981',
+    hex: 0x10b981,
+    charges: 3,
+    canShield: false,
+    orbiting: true,
+  },
   homing_seeker: {
     id: 'homing_seeker',
     name: 'Homing Seeker',
@@ -91,53 +107,85 @@ export const ITEMS: Record<ItemId, ItemDef> = {
     charges: 1,
     canShield: false,
   },
+  sonic_horn: {
+    id: 'sonic_horn',
+    name: 'Super Clacson',
+    shortLabel: '🔊',
+    color: '#fbbf24',
+    hex: 0xfbbf24,
+    charges: 1,
+    canShield: false,
+  },
+  ink_splash: {
+    id: 'ink_splash',
+    name: 'Inchiostro',
+    shortLabel: '💧',
+    color: '#94a3b8',
+    hex: 0x0f172a,
+    charges: 1,
+    canShield: false,
+  },
+  blast_bomb: {
+    id: 'blast_bomb',
+    name: 'Bomba',
+    shortLabel: '💣',
+    color: '#f97316',
+    hex: 0xf97316,
+    charges: 1,
+    canShield: true,
+  },
+  coin_item: {
+    id: 'coin_item',
+    name: 'Moneta +2',
+    shortLabel: '🪙',
+    color: '#fde047',
+    hex: 0xfde047,
+    charges: 1,
+    canShield: false,
+  },
 };
 
-export const ITEM_LIST: ItemId[] = [
-  'slick_oil',
-  'green_pulse',
-  'nitro',
-  'homing_seeker',
-  'triple_nitro',
-  'hyper_star',
-  'apex_drone',
-  'emp_storm',
-];
+export const ITEM_LIST: ItemId[] = Object.keys(ITEMS) as ItemId[];
 
 type WeightTable = [ItemId, number][];
 
-// Exact probability table by race rank (Section 5)
 const PROB_1ST: WeightTable = [
-  ['slick_oil', 45],
-  ['green_pulse', 40],
-  ['nitro', 15],
+  ['coin_item', 28],
+  ['slick_oil', 28],
+  ['green_pulse', 24],
+  ['sonic_horn', 12],
+  ['nitro', 8],
 ];
 
 const PROB_2_3: WeightTable = [
-  ['slick_oil', 20],
-  ['green_pulse', 25],
-  ['nitro', 25],
-  ['homing_seeker', 25],
-  ['triple_nitro', 5],
+  ['green_pulse', 16],
+  ['homing_seeker', 20],
+  ['nitro', 16],
+  ['slick_oil', 10],
+  ['triple_pulse', 12],
+  ['blast_bomb', 10],
+  ['sonic_horn', 8],
+  ['ink_splash', 8],
 ];
 
 const PROB_4_5: WeightTable = [
-  ['slick_oil', 5],
-  ['green_pulse', 10],
-  ['nitro', 20],
-  ['homing_seeker', 25],
-  ['triple_nitro', 25],
-  ['hyper_star', 10],
+  ['homing_seeker', 18],
+  ['triple_nitro', 20],
+  ['triple_pulse', 14],
+  ['blast_bomb', 12],
+  ['ink_splash', 12],
+  ['nitro', 10],
+  ['hyper_star', 9],
   ['apex_drone', 5],
 ];
 
 const PROB_6TH: WeightTable = [
-  ['nitro', 10],
-  ['homing_seeker', 15],
-  ['triple_nitro', 30],
-  ['hyper_star', 20],
-  ['apex_drone', 15],
-  ['emp_storm', 10],
+  ['triple_nitro', 28],
+  ['hyper_star', 22],
+  ['apex_drone', 16],
+  ['emp_storm', 12],
+  ['homing_seeker', 12],
+  ['blast_bomb', 10],
 ];
 
 export function rollItemForRank(rank: number): ItemId {

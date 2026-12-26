@@ -10,21 +10,33 @@ import {
   type HazardEntity,
   type ItemBoxEntity,
   type ProjectileEntity,
+  type ShardEffect,
 } from './ItemEntities';
 
 export interface RacerItemSlot {
   heldItem: ItemId | null;
   charges: number;
+  reserveItem: ItemId | null;
+  reserveCharges: number;
   rouletteTimer: number;
   rouletteDisplay: ItemId;
-  pendingItem: ItemId | null;
+  pendingPrimary: ItemId | null;
+  pendingReserve: ItemId | null;
   shieldActive: boolean;
   shieldMesh: THREE.Object3D | null;
+  orbitMeshes: THREE.Object3D[];
+  orbitAngle: number;
   aiUseDelay: number;
 }
 
+interface CoinPopEffect {
+  mesh: THREE.Object3D;
+  target: RacerEntry;
+  life: number;
+}
+
 const BOX_RESPAWN_SEC = 3.0;
-const ROULETTE_DURATION = 1.5;
+const ROULETTE_DURATION = 1.4;
 
 export class ItemSystem {
   public readonly group = new THREE.Group();
@@ -33,9 +45,17 @@ export class ItemSystem {
   public readonly projectiles: ProjectileEntity[] = [];
   public readonly slots = new Map<string, RacerItemSlot>();
   public empFlashTimer = 0;
+  public playerInkTimer = 0;
   public incomingThreat: 'none' | 'seeker' | 'drone' = 'none';
 
+  // One-frame audio event flags
+  public hornJustTriggered = false;
+  public inkJustTriggered = false;
+  public explosionJustTriggered = false;
+
   private readonly explosions: ExplosionEffect[] = [];
+  private readonly shards: ShardEffect[] = [];
+  private readonly coinPops: CoinPopEffect[] = [];
   private nextEntityId = 1;
 
   constructor(trackMath: TrackMath, enableBoxes = true) {
@@ -50,11 +70,16 @@ export class ItemSystem {
       this.slots.set(r.id, {
         heldItem: null,
         charges: 0,
+        reserveItem: null,
+        reserveCharges: 0,
         rouletteTimer: 0,
         rouletteDisplay: 'nitro',
-        pendingItem: null,
+        pendingPrimary: null,
+        pendingReserve: null,
         shieldActive: false,
         shieldMesh: null,
+        orbitMeshes: [],
+        orbitAngle: 0,
         aiUseDelay: 0,
       });
     }
@@ -66,11 +91,16 @@ export class ItemSystem {
     this.clearSlot(slot);
     slot.heldItem = itemId;
     slot.charges = ITEMS[itemId].charges;
+    this.syncOrbitMeshes(slot);
   }
 
   public reset(): void {
     this.empFlashTimer = 0;
+    this.playerInkTimer = 0;
     this.incomingThreat = 'none';
+    this.hornJustTriggered = false;
+    this.inkJustTriggered = false;
+    this.explosionJustTriggered = false;
 
     for (const b of this.boxes) {
       b.active = true;
@@ -83,6 +113,10 @@ export class ItemSystem {
     this.projectiles.length = 0;
     for (const e of this.explosions) this.group.remove(e.mesh);
     this.explosions.length = 0;
+    for (const sh of this.shards) this.group.remove(sh.mesh);
+    this.shards.length = 0;
+    for (const cp of this.coinPops) this.group.remove(cp.mesh);
+    this.coinPops.length = 0;
 
     for (const slot of this.slots.values()) {
       this.clearSlot(slot);
@@ -90,37 +124,87 @@ export class ItemSystem {
   }
 
   private clearSlot(slot: RacerItemSlot): void {
-    if (slot.shieldMesh) {
-      this.group.remove(slot.shieldMesh);
-      slot.shieldMesh = null;
-    }
+    this.removeShieldMesh(slot);
+    this.clearOrbitMeshes(slot);
     slot.heldItem = null;
     slot.charges = 0;
+    slot.reserveItem = null;
+    slot.reserveCharges = 0;
     slot.rouletteTimer = 0;
-    slot.pendingItem = null;
-    slot.shieldActive = false;
+    slot.pendingPrimary = null;
+    slot.pendingReserve = null;
     slot.aiUseDelay = 0;
   }
 
-  private buildItemBoxes(trackMath: TrackMath): void {
-    const tex = createItemBoxTexture();
-    const geo = new THREE.BoxGeometry(1.7, 1.7, 1.7);
-    const mat = new THREE.MeshLambertMaterial({ map: tex, transparent: true, opacity: 0.9 });
+  private clearOrbitMeshes(slot: RacerItemSlot): void {
+    for (const m of slot.orbitMeshes) this.group.remove(m);
+    slot.orbitMeshes.length = 0;
+  }
 
-    // 4 rows of 4 rotating Item Boxes around the track
+  private syncOrbitMeshes(slot: RacerItemSlot): void {
+    const need = slot.heldItem && ITEMS[slot.heldItem].orbiting ? slot.charges : 0;
+    while (slot.orbitMeshes.length > need) {
+      const m = slot.orbitMeshes.pop()!;
+      this.group.remove(m);
+    }
+    while (slot.orbitMeshes.length < need && slot.heldItem) {
+      const m = createItemMesh(slot.heldItem);
+      this.group.add(m);
+      slot.orbitMeshes.push(m);
+    }
+  }
+
+  private buildItemBoxes(trackMath: TrackMath): void {
+    const singleTex = createItemBoxTexture(false);
+    const doubleTex = createItemBoxTexture(true);
+    const geo = new THREE.BoxGeometry(1.65, 1.65, 1.65);
+    const singleMat = new THREE.MeshLambertMaterial({ map: singleTex, transparent: true, opacity: 0.9 });
+    const doubleMat = new THREE.MeshLambertMaterial({ map: doubleTex, transparent: true, opacity: 0.94, emissive: 0x3b1f05 });
+
     const rows = [0.15, 0.42, 0.68, 0.88];
     const offsets = [-5.4, -1.8, 1.8, 5.4];
 
-    for (const t of rows) {
+    rows.forEach((t, rowIdx) => {
       const s = trackMath.getSampleAtT(t);
-      for (const lat of offsets) {
+      offsets.forEach((lat, colIdx) => {
+        // Place Double Item Boxes at key spots (outer/center alternating)
+        const isDouble = (rowIdx + colIdx) % 3 === 1;
         const pos = s.position.clone().addScaledVector(s.right, lat);
         pos.y += 1.45;
-        const mesh = new THREE.Mesh(geo, mat);
-        mesh.position.copy(pos);
+
+        let mesh: THREE.Object3D;
+        if (isDouble) {
+          const stack = new THREE.Group();
+          const lower = new THREE.Mesh(geo, doubleMat);
+          const upper = new THREE.Mesh(geo, doubleMat);
+          upper.position.set(0.35, 1.5, 0.35);
+          upper.rotation.y = Math.PI / 4;
+          stack.add(lower, upper);
+          stack.position.copy(pos);
+          mesh = stack;
+        } else {
+          const cube = new THREE.Mesh(geo, singleMat);
+          cube.position.copy(pos);
+          mesh = cube;
+        }
+
         this.group.add(mesh);
-        this.boxes.push({ mesh, position: pos, active: true, respawnTimer: 0 });
-      }
+        this.boxes.push({ mesh, position: pos, isDouble, active: true, respawnTimer: 0 });
+      });
+    });
+  }
+
+  private spawnGlassShards(pos: THREE.Vector3, isDouble: boolean): void {
+    const colors = isDouble ? [0xfacc15, 0xf43f5e, 0x38bdf8] : [0x38bdf8, 0xa855f7, 0xf43f5e];
+    const geo = new THREE.OctahedronGeometry(0.28, 0);
+    for (let i = 0; i < (isDouble ? 10 : 7); i++) {
+      const mat = new THREE.MeshBasicMaterial({ color: colors[i % colors.length], transparent: true, opacity: 0.9 });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.copy(pos);
+      const angle = (i / 8) * Math.PI * 2 + Math.random() * 0.4;
+      const vel = new THREE.Vector3(Math.cos(angle) * (5 + Math.random() * 4), 4 + Math.random() * 4, Math.sin(angle) * (5 + Math.random() * 4));
+      this.group.add(mesh);
+      this.shards.push({ mesh, vel, life: 0.55, maxLife: 0.55 });
     }
   }
 
@@ -131,7 +215,21 @@ export class ItemSystem {
     trackMath: TrackMath,
     isRacing: boolean,
   ): void {
+    this.hornJustTriggered = false;
+    this.inkJustTriggered = false;
+    this.explosionJustTriggered = false;
+
     if (this.empFlashTimer > 0) this.empFlashTimer = Math.max(0, this.empFlashTimer - dt);
+
+    // Ink splash decay (or instant clear when player boosts!)
+    const player = racers.find((r) => r.isPlayer);
+    if (this.playerInkTimer > 0) {
+      if (player && (player.physics.state.boostTimer > 0 || player.physics.state.starTimer > 0)) {
+        this.playerInkTimer = Math.max(0, this.playerInkTimer - dt * 10);
+      } else {
+        this.playerInkTimer = Math.max(0, this.playerInkTimer - dt);
+      }
+    }
 
     // Animate & respawn Item Boxes
     for (const b of this.boxes) {
@@ -143,26 +241,52 @@ export class ItemSystem {
         }
       } else {
         b.mesh.rotation.y += dt * 2.0;
-        b.mesh.rotation.x += dt * 1.1;
+        if (!b.isDouble) b.mesh.rotation.x += dt * 1.1;
+      }
+    }
+
+    // Update glass shards
+    for (let i = this.shards.length - 1; i >= 0; i--) {
+      const sh = this.shards[i];
+      sh.life -= dt;
+      if (sh.life <= 0) {
+        this.group.remove(sh.mesh);
+        this.shards.splice(i, 1);
+      } else {
+        sh.mesh.position.addScaledVector(sh.vel, dt);
+        sh.vel.y -= 18 * dt;
+        sh.mesh.rotation.x += dt * 10;
+        sh.mesh.rotation.y += dt * 8;
+        (sh.mesh.material as THREE.MeshBasicMaterial).opacity = sh.life / sh.maxLife;
+      }
+    }
+
+    // Update Coin-Item pop animations
+    for (let i = this.coinPops.length - 1; i >= 0; i--) {
+      const cp = this.coinPops[i];
+      cp.life -= dt;
+      if (cp.life <= 0) {
+        this.group.remove(cp.mesh);
+        this.coinPops.splice(i, 1);
+      } else {
+        const p = 1 - cp.life / 0.65;
+        const tp = cp.target.physics.state.position;
+        cp.mesh.position.set(tp.x, tp.y + 2.2 + Math.sin(p * Math.PI) * 2.2, tp.z);
+        cp.mesh.rotation.y += dt * 14;
       }
     }
 
     if (!isRacing) return;
 
-    // 1. Box pickup, roulette, shield & item usage per racer
     for (const r of racers) {
       const slot = this.slots.get(r.id);
       if (!slot) continue;
       this.updateRacerSlot(dt, r, slot, racers, r.isPlayer ? playerInput : null);
     }
 
-    // 2. Update hazards (Slick Oil)
     this.updateHazards(dt, racers, trackMath);
-
-    // 3. Update projectiles (Green Pulse, Homing Seeker, Apex Drone)
     this.updateProjectiles(dt, racers, trackMath);
 
-    // 4. Update explosion visuals
     for (let i = this.explosions.length - 1; i >= 0; i--) {
       const ex = this.explosions[i];
       ex.life -= dt;
@@ -172,12 +296,10 @@ export class ItemSystem {
       } else {
         const p = 1 - ex.life / ex.maxLife;
         ex.mesh.scale.setScalar(0.5 + p * ex.maxRadius);
-        (ex.mesh.material as THREE.MeshBasicMaterial).opacity = (1 - p) * 0.75;
+        (ex.mesh.material as THREE.MeshBasicMaterial).opacity = (1 - p) * 0.78;
       }
     }
 
-    // 5. Detect incoming Homing Seeker / Apex Drone threat for player
-    const player = racers.find((r) => r.isPlayer);
     this.incomingThreat = 'none';
     if (player && !player.finished) {
       for (const proj of this.projectiles) {
@@ -200,52 +322,89 @@ export class ItemSystem {
   ): void {
     const st = r.physics.state;
 
-    // Item Box collision pickup (only when empty & not spinning)
-    if (!slot.heldItem && slot.rouletteTimer <= 0 && st.respawnTimer <= 0) {
+    // Item Box collision pickup (fills empty primary and/or reserve slot!)
+    const hasFreeSlot = !slot.heldItem || !slot.reserveItem;
+    if (hasFreeSlot && slot.rouletteTimer <= 0 && st.respawnTimer <= 0) {
       for (const b of this.boxes) {
         if (!b.active) continue;
         const dx = st.position.x - b.position.x;
         const dz = st.position.z - b.position.z;
-        if (dx * dx + dz * dz < 4.4) {
+        if (dx * dx + dz * dz < 4.6) {
           b.active = false;
           b.respawnTimer = BOX_RESPAWN_SEC;
           b.mesh.visible = false;
+          this.spawnGlassShards(b.position, b.isDouble);
           slot.rouletteTimer = ROULETTE_DURATION;
-          slot.pendingItem = rollItemForRank(r.rank);
-          slot.aiUseDelay = 1.0 + Math.random() * 2.0;
+          if (!slot.heldItem) {
+            slot.pendingPrimary = rollItemForRank(r.rank);
+            if (b.isDouble && !slot.reserveItem) {
+              slot.pendingReserve = rollItemForRank(r.rank);
+            }
+          } else if (!slot.reserveItem) {
+            slot.pendingReserve = rollItemForRank(r.rank);
+          }
+          slot.aiUseDelay = 1.0 + Math.random() * 1.8;
           break;
         }
       }
     }
 
-    // Roulette countdown (player can speed it up by pressing Item after 0.35s)
+    // Roulette countdown
     if (slot.rouletteTimer > 0) {
       slot.rouletteTimer -= dt;
       if (input && input.itemPressed && slot.rouletteTimer < ROULETTE_DURATION - 0.35) {
         slot.rouletteTimer = 0;
       }
-      const idx = Math.floor(slot.rouletteTimer * 14) % ITEM_LIST.length;
+      const idx = Math.floor(slot.rouletteTimer * 15) % ITEM_LIST.length;
       slot.rouletteDisplay = ITEM_LIST[Math.abs(idx)];
-      if (slot.rouletteTimer <= 0 && slot.pendingItem) {
-        slot.heldItem = slot.pendingItem;
-        slot.charges = ITEMS[slot.pendingItem].charges;
-        slot.pendingItem = null;
+      if (slot.rouletteTimer <= 0) {
+        if (slot.pendingPrimary) {
+          slot.heldItem = slot.pendingPrimary;
+          slot.charges = ITEMS[slot.pendingPrimary].charges;
+          slot.pendingPrimary = null;
+        }
+        if (slot.pendingReserve) {
+          slot.reserveItem = slot.pendingReserve;
+          slot.reserveCharges = ITEMS[slot.pendingReserve].charges;
+          slot.pendingReserve = null;
+        }
+        this.syncOrbitMeshes(slot);
       }
-      return;
+    }
+
+    // Update orbiting triple items around kart & check rival contact
+    if (slot.orbitMeshes.length > 0 && st.respawnTimer <= 0) {
+      slot.orbitAngle += dt * 4.4;
+      const count = slot.orbitMeshes.length;
+      for (let i = 0; i < count; i++) {
+        const ang = slot.orbitAngle + (i / count) * Math.PI * 2;
+        const ox = st.position.x + Math.cos(ang) * 2.4;
+        const oz = st.position.z + Math.sin(ang) * 2.4;
+        slot.orbitMeshes[i].position.set(ox, st.position.y + 0.1, oz);
+
+        // Orbiting defense hits nearby rival karts!
+        for (const other of racers) {
+          if (other.id === r.id || other.physics.state.respawnTimer > 0) continue;
+          const dx = other.physics.state.position.x - ox;
+          const dz = other.physics.state.position.z - oz;
+          if (dx * dx + dz * dz < 2.9) {
+            if (other.physics.applyHit(1.1)) {
+              this.consumeCharge(slot);
+              this.spawnExplosion(new THREE.Vector3(ox, st.position.y + 0.7, oz), 0x22c55e, 2.2);
+              break;
+            }
+          }
+        }
+        if (slot.orbitMeshes.length !== count) break;
+      }
     }
 
     if (!slot.heldItem || st.respawnTimer > 0) {
-      if (slot.shieldMesh) {
-        this.group.remove(slot.shieldMesh);
-        slot.shieldMesh = null;
-        slot.shieldActive = false;
-      }
+      this.removeShieldMesh(slot);
       return;
     }
 
     const def = ITEMS[slot.heldItem];
-
-    // Player controls (Hold = rear shield for shieldable items, Release = fire/drop)
     if (input) {
       if (def.canShield) {
         if (input.itemHeld) {
@@ -265,20 +424,35 @@ export class ItemSystem {
       return;
     }
 
-    // CPU usage after natural 1-3s delay
     if (r.finished) return;
     slot.aiUseDelay -= dt;
     if (slot.aiUseDelay <= 0) {
       const dir: -1 | 0 | 1 = slot.heldItem === 'green_pulse' && r.rank === 1 ? -1 : 0;
       this.useItem(r, slot, racers, dir);
-      slot.aiUseDelay = 1.2 + Math.random() * 1.5;
+      slot.aiUseDelay = 1.2 + Math.random() * 1.6;
     }
   }
 
+  private consumeCharge(slot: RacerItemSlot): void {
+    slot.charges -= 1;
+    if (slot.charges <= 0) {
+      this.removeShieldMesh(slot);
+      if (slot.reserveItem) {
+        // Promote reserve slot into active slot!
+        slot.heldItem = slot.reserveItem;
+        slot.charges = slot.reserveCharges;
+        slot.reserveItem = null;
+        slot.reserveCharges = 0;
+      } else {
+        slot.heldItem = null;
+        slot.charges = 0;
+      }
+    }
+    this.syncOrbitMeshes(slot);
+  }
+
   private positionShield(mesh: THREE.Object3D, pos: THREE.Vector3, yaw: number): void {
-    const backX = Math.sin(yaw) * 2.55;
-    const backZ = Math.cos(yaw) * 2.55;
-    mesh.position.set(pos.x + backX, pos.y + 0.1, pos.z + backZ);
+    mesh.position.set(pos.x + Math.sin(yaw) * 2.55, pos.y + 0.1, pos.z + Math.cos(yaw) * 2.55);
     mesh.rotation.y = yaw;
   }
 
@@ -295,13 +469,51 @@ export class ItemSystem {
     if (!item) return;
 
     const st = r.physics.state;
-    const fwdX = -Math.sin(st.yaw);
-    const fwdZ = -Math.cos(st.yaw);
+    const fwdX = -Math.sin(st.moveYaw);
+    const fwdZ = -Math.cos(st.moveYaw);
 
     if (item === 'nitro' || item === 'triple_nitro') {
       r.physics.applyBoost(1.3, 1.32, 'nitro');
     } else if (item === 'hyper_star') {
       r.physics.applyStar(7.0);
+    } else if (item === 'coin_item') {
+      st.coins = Math.min(10, st.coins + 2);
+      r.physics.applyBoost(0.32, 1.12, 'mini1');
+      const cm = createItemMesh('coin_item');
+      cm.position.copy(st.position);
+      this.group.add(cm);
+      this.coinPops.push({ mesh: cm, target: r, life: 0.65 });
+    } else if (item === 'sonic_horn') {
+      this.hornJustTriggered = true;
+      this.spawnExplosion(st.position, 0xfbbf24, 9.5);
+      // Spin out nearby rivals
+      for (const other of racers) {
+        if (other.id === r.id) continue;
+        if (other.physics.state.position.distanceTo(st.position) <= 9.5) {
+          other.physics.applyHit(1.3);
+        }
+      }
+      // Destroy nearby projectiles — INCLUDING Apex Drone & Homing Seeker!
+      for (let i = this.projectiles.length - 1; i >= 0; i--) {
+        if (this.projectiles[i].position.distanceTo(st.position) <= 12.5) {
+          this.group.remove(this.projectiles[i].mesh);
+          this.projectiles.splice(i, 1);
+        }
+      }
+      for (let i = this.hazards.length - 1; i >= 0; i--) {
+        if (this.hazards[i].position.distanceTo(st.position) <= 10.5) {
+          this.group.remove(this.hazards[i].mesh);
+          this.hazards.splice(i, 1);
+        }
+      }
+    } else if (item === 'ink_splash') {
+      this.inkJustTriggered = true;
+      for (const other of racers) {
+        if (other.id === r.id || other.rank >= r.rank) continue;
+        if (other.isPlayer && other.physics.state.starTimer <= 0) {
+          this.playerInkTimer = 5.5;
+        }
+      }
     } else if (item === 'emp_storm') {
       this.empFlashTimer = 0.45;
       for (const other of racers) {
@@ -311,28 +523,30 @@ export class ItemSystem {
           if (otherSlot) this.clearSlot(otherSlot);
         }
       }
-    } else if (item === 'slick_oil') {
-      const mesh = createItemMesh('slick_oil');
-      const throwForward = dir === 1;
+    } else if (item === 'slick_oil' || item === 'blast_bomb') {
+      const isBomb = item === 'blast_bomb';
+      const mesh = createItemMesh(item);
+      const throwForward = isBomb ? dir !== -1 : dir === 1;
       const startPos = st.position.clone().add(
-        new THREE.Vector3(fwdX * (throwForward ? 2.4 : -2.6), st.position.y > 0 ? 0.2 : 0.1, fwdZ * (throwForward ? 2.4 : -2.6)),
+        new THREE.Vector3(fwdX * (throwForward ? 2.5 : -2.6), 0.2, fwdZ * (throwForward ? 2.5 : -2.6)),
       );
       mesh.position.copy(startPos);
       this.group.add(mesh);
       this.hazards.push({
         id: this.nextEntityId++,
-        kind: 'slick_oil',
+        kind: item,
         mesh,
         position: startPos,
-        vel: throwForward ? new THREE.Vector3(fwdX * 30, 8.5, fwdZ * 30) : new THREE.Vector3(),
+        vel: throwForward ? new THREE.Vector3(fwdX * 34, 9.5, fwdZ * 34) : new THREE.Vector3(),
         grounded: !throwForward,
         ownerId: r.id,
         graceTimer: 0.35,
-        life: 35,
+        life: isBomb ? 4.0 : 35,
+        fuseTimer: isBomb ? 2.2 : 0,
       });
-    } else if (item === 'green_pulse') {
+    } else if (item === 'green_pulse' || item === 'triple_pulse') {
       const sign = dir === -1 ? -1 : 1;
-      const speed = 72;
+      const speed = 74;
       const mesh = createItemMesh('green_pulse');
       const startPos = st.position.clone().add(new THREE.Vector3(fwdX * sign * 2.8, 0, fwdZ * sign * 2.8));
       mesh.position.copy(startPos);
@@ -393,10 +607,16 @@ export class ItemSystem {
       });
     }
 
-    slot.charges -= 1;
-    if (slot.charges <= 0) {
-      slot.heldItem = null;
-      slot.charges = 0;
+    this.consumeCharge(slot);
+  }
+
+  private detonateBomb(pos: THREE.Vector3, racers: RacerEntry[]): void {
+    this.explosionJustTriggered = true;
+    this.spawnExplosion(pos, 0xf97316, 8.5);
+    for (const v of racers) {
+      if (v.physics.state.position.distanceTo(pos) <= 8.5) {
+        v.physics.applyHit(1.5);
+      }
     }
   }
 
@@ -405,15 +625,10 @@ export class ItemSystem {
       const h = this.hazards[i];
       h.life -= dt;
       if (h.graceTimer > 0) h.graceTimer -= dt;
-      if (h.life <= 0) {
-        this.group.remove(h.mesh);
-        this.hazards.splice(i, 1);
-        continue;
-      }
 
       if (!h.grounded) {
         h.position.addScaledVector(h.vel, dt);
-        h.vel.y -= 24 * dt;
+        h.vel.y -= 26 * dt;
         const q = trackMath.querySurface(h.position);
         if (h.position.y <= q.groundY + 0.05) {
           h.position.y = q.groundY + 0.05;
@@ -423,21 +638,39 @@ export class ItemSystem {
         h.mesh.position.copy(h.position);
       }
 
-      let removed = false;
+      // Blast Bomb blinking & timed detonation
+      if (h.kind === 'blast_bomb') {
+        h.fuseTimer -= dt;
+        const blink = Math.floor(h.fuseTimer * 14) % 2 === 0;
+        h.mesh.scale.setScalar(blink ? 1.12 : 0.96);
+        if (h.fuseTimer <= 0 || h.life <= 0) {
+          this.detonateBomb(h.position, racers);
+          this.group.remove(h.mesh);
+          this.hazards.splice(i, 1);
+          continue;
+        }
+      } else if (h.life <= 0) {
+        this.group.remove(h.mesh);
+        this.hazards.splice(i, 1);
+        continue;
+      }
+
       for (const r of racers) {
         if (h.graceTimer > 0 && r.id === h.ownerId) continue;
         const st = r.physics.state;
         const dx = st.position.x - h.position.x;
         const dz = st.position.z - h.position.z;
-        if (dx * dx + dz * dz < 4.0) {
-          r.physics.applyHit(1.2);
+        if (dx * dx + dz * dz < 4.2) {
+          if (h.kind === 'blast_bomb') {
+            this.detonateBomb(h.position, racers);
+          } else {
+            r.physics.applyHit(1.2);
+          }
           this.group.remove(h.mesh);
           this.hazards.splice(i, 1);
-          removed = true;
           break;
         }
       }
-      if (removed) continue;
     }
   }
 
@@ -467,7 +700,6 @@ export class ItemSystem {
             continue;
           }
           p.bouncesLeft -= 1;
-          // Reflect velocity across track right normal
           const nx = q.sample.right.x * -q.guardrailHit;
           const nz = q.sample.right.z * -q.guardrailHit;
           const dot = p.vel.x * nx + p.vel.z * nz;
@@ -477,7 +709,6 @@ export class ItemSystem {
           p.position.z += nz * 0.9;
         }
       } else {
-        // Homing Seeker or Apex Drone: follow spline then home onto target
         const target = racers.find((r) => r.id === p.targetId);
         const q = trackMath.querySurface(p.position, p.sampleIndex);
         p.sampleIndex = q.sampleIndex;
@@ -521,24 +752,35 @@ export class ItemSystem {
       p.mesh.position.copy(p.position);
       p.mesh.rotation.y += dt * 7;
 
-      // Check rear shield interception & direct racer hit
       let hit = false;
       for (const r of racers) {
         if (p.graceTimer > 0 && r.id === p.ownerId) continue;
         if (p.kind === 'apex_drone' && !p.diving) continue;
 
         const slot = this.slots.get(r.id);
-        // Rear shield blocks green_pulse and homing_seeker
-        if (p.kind !== 'apex_drone' && slot?.shieldActive && slot.shieldMesh) {
-          const sdx = slot.shieldMesh.position.x - p.position.x;
-          const sdz = slot.shieldMesh.position.z - p.position.z;
-          if (sdx * sdx + sdz * sdz < 3.6) {
-            this.removeShieldMesh(slot);
-            slot.charges -= 1;
-            if (slot.charges <= 0) slot.heldItem = null;
-            this.spawnExplosion(p.position, 0x38bdf8, 2.5);
-            hit = true;
-            break;
+        // Rear shield OR orbiting triple defense blocks incoming green_pulse / homing_seeker
+        if (p.kind !== 'apex_drone' && slot) {
+          if (slot.shieldActive && slot.shieldMesh) {
+            const sdx = slot.shieldMesh.position.x - p.position.x;
+            const sdz = slot.shieldMesh.position.z - p.position.z;
+            if (sdx * sdx + sdz * sdz < 3.8) {
+              this.consumeCharge(slot);
+              this.spawnExplosion(p.position, 0x38bdf8, 2.5);
+              hit = true;
+              break;
+            }
+          } else if (slot.orbitMeshes.length > 0) {
+            for (const om of slot.orbitMeshes) {
+              const odx = om.position.x - p.position.x;
+              const odz = om.position.z - p.position.z;
+              if (odx * odx + odz * odz < 3.4) {
+                this.consumeCharge(slot);
+                this.spawnExplosion(p.position, 0x22c55e, 2.5);
+                hit = true;
+                break;
+              }
+            }
+            if (hit) break;
           }
         }
 
@@ -549,6 +791,7 @@ export class ItemSystem {
 
         if (dx * dx + dz * dz < hitRadiusSq) {
           if (p.kind === 'apex_drone') {
+            this.explosionJustTriggered = true;
             this.spawnExplosion(p.position, 0x3b82f6, 8.0);
             for (const victim of racers) {
               if (victim.physics.state.position.distanceTo(p.position) <= 8.0) {
@@ -574,11 +817,11 @@ export class ItemSystem {
   private spawnExplosion(pos: THREE.Vector3, colorHex: number, maxRadius: number): void {
     const mesh = new THREE.Mesh(
       new THREE.SphereGeometry(1, 14, 10),
-      new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 0.75 }),
+      new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 0.78 }),
     );
     mesh.position.copy(pos);
     mesh.position.y += 0.6;
     this.group.add(mesh);
-    this.explosions.push({ mesh, life: 0.45, maxLife: 0.45, maxRadius });
+    this.explosions.push({ mesh, life: 0.48, maxLife: 0.48, maxRadius });
   }
 }
