@@ -35,8 +35,6 @@ export class HUD {
   private readonly badgeTextEl: HTMLSpanElement;
   private readonly lapEl: HTMLSpanElement;
   private readonly timeEl: HTMLSpanElement;
-  private readonly coinPillEl: HTMLDivElement;
-  private readonly coinsEl: HTMLSpanElement;
   private readonly rankBadgeEl: HTMLDivElement;
   private readonly rankEl: HTMLSpanElement;
   private readonly speedEl: HTMLSpanElement;
@@ -116,12 +114,8 @@ export class HUD {
         <div class="finish-hint">Premi <strong>A / R</strong> per rigiocare · <strong>B / Esc</strong> Menu</div>
       </div>
 
-      <!-- Bottom-Left: MK8 Coins (00-10, gold at 10) + Checkered Flag Laps (1/3) -->
+      <!-- Bottom-Left: Checkered Flag Laps (1/3) -->
       <div class="hud-bottom-left">
-        <div class="mk8-pill coin-pill" data-role="coin-pill">
-          <span class="coin-icon">●</span>
-          <span class="mk8-num mono" data-role="coins">00</span>
-        </div>
         <div class="mk8-pill lap-pill">
           <span class="flag-icon">⚑</span>
           <span class="mk8-num mono" data-role="lap">1/3</span>
@@ -159,8 +153,6 @@ export class HUD {
     this.badgeTextEl = this.root.querySelector('[data-role="badge-text"]') as HTMLSpanElement;
     this.lapEl = this.root.querySelector('[data-role="lap"]') as HTMLSpanElement;
     this.timeEl = this.root.querySelector('[data-role="time"]') as HTMLSpanElement;
-    this.coinPillEl = this.root.querySelector('[data-role="coin-pill"]') as HTMLDivElement;
-    this.coinsEl = this.root.querySelector('[data-role="coins"]') as HTMLSpanElement;
     this.rankBadgeEl = this.root.querySelector('[data-role="rank-badge"]') as HTMLDivElement;
     this.rankEl = this.root.querySelector('[data-role="rank"]') as HTMLSpanElement;
     this.speedEl = this.root.querySelector('[data-role="speed"]') as HTMLSpanElement;
@@ -230,8 +222,6 @@ export class HUD {
 
     this.lapEl.textContent = `${Math.min(player.lap, race.totalLaps)}/${race.totalLaps}`;
     this.timeEl.textContent = formatTime(player.finished ? player.finishTime : race.raceTime);
-    this.coinsEl.textContent = String(st.coins).padStart(2, '0');
-    this.coinPillEl.classList.toggle('max-coins', st.coins >= 10);
 
     // Stylized position with pop animation on rank change
     if (player.rank !== this.lastRank) {
@@ -326,8 +316,11 @@ export class HUD {
       this.statusEl.textContent = 'STALLO!';
       this.statusEl.style.color = '#ef4444';
     } else if (st.gliding) {
-      this.statusEl.textContent = st.trickPerformed ? 'PLANATA + TRICK!' : 'DELTAPLANO';
+      this.statusEl.textContent = `IN VOLO (IMMUNE) ${st.gliderBonusTimer.toFixed(1)}s`;
       this.statusEl.style.color = '#38bdf8';
+    } else if (st.gliderBonusTimer > 0) {
+      this.statusEl.textContent = `DELTAPLANO ${st.gliderBonusTimer.toFixed(1)}s (SALTA CON A!)`;
+      this.statusEl.style.color = '#7dd3fc';
     } else if (st.airborneFromRamp) {
       this.statusEl.textContent = st.trickPerformed ? 'TRICK OK!' : 'PREMI A!';
       this.statusEl.style.color = st.trickPerformed ? '#facc15' : '#38bdf8';

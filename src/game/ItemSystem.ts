@@ -476,19 +476,14 @@ export class ItemSystem {
       r.physics.applyBoost(1.3, 1.32, 'nitro');
     } else if (item === 'hyper_star') {
       r.physics.applyStar(7.0);
-    } else if (item === 'coin_item') {
-      st.coins = Math.min(10, st.coins + 2);
-      r.physics.applyBoost(0.32, 1.12, 'mini1');
-      const cm = createItemMesh('coin_item');
-      cm.position.copy(st.position);
-      this.group.add(cm);
-      this.coinPops.push({ mesh: cm, target: r, life: 0.65 });
+    } else if (item === 'glider_wing') {
+      r.physics.applyGliderBonus(10.0);
     } else if (item === 'sonic_horn') {
       this.hornJustTriggered = true;
       this.spawnExplosion(st.position, 0xfbbf24, 9.5);
-      // Spin out nearby rivals
+      // Spin out nearby rivals (immune if gliding!)
       for (const other of racers) {
-        if (other.id === r.id) continue;
+        if (other.id === r.id || other.physics.state.gliding) continue;
         if (other.physics.state.position.distanceTo(st.position) <= 9.5) {
           other.physics.applyHit(1.3);
         }
@@ -510,7 +505,7 @@ export class ItemSystem {
       this.inkJustTriggered = true;
       for (const other of racers) {
         if (other.id === r.id || other.rank >= r.rank) continue;
-        if (other.isPlayer && other.physics.state.starTimer <= 0) {
+        if (other.isPlayer && other.physics.state.starTimer <= 0 && !other.physics.state.gliding) {
           this.playerInkTimer = 5.5;
         }
       }
@@ -656,6 +651,7 @@ export class ItemSystem {
       }
 
       for (const r of racers) {
+        if (r.physics.state.gliding) continue;
         if (h.graceTimer > 0 && r.id === h.ownerId) continue;
         const st = r.physics.state;
         const dx = st.position.x - h.position.x;
@@ -754,6 +750,7 @@ export class ItemSystem {
 
       let hit = false;
       for (const r of racers) {
+        if (r.physics.state.gliding) continue;
         if (p.graceTimer > 0 && r.id === p.ownerId) continue;
         if (p.kind === 'apex_drone' && !p.diving) continue;
 

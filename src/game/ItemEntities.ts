@@ -147,15 +147,6 @@ export function createItemMesh(kind: ItemId): THREE.Object3D {
     return g;
   }
 
-  if (kind === 'coin_item') {
-    const coin = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.65, 0.65, 0.16, 12),
-      new THREE.MeshLambertMaterial({ color: 0xfde047, emissive: 0xa16207 }),
-    );
-    coin.rotation.x = Math.PI / 2;
-    return coin;
-  }
-
   // Apex Drone
   const g = new THREE.Group();
   const body = new THREE.Mesh(

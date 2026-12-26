@@ -37,7 +37,6 @@ export interface SurfaceQuery {
 }
 
 const WORLD_UP = new THREE.Vector3(0, 1, 0);
-const GUARDRAIL_OFFSET_FROM_ROAD = 6.5;
 
 export class TrackMath {
   public readonly def: TrackDefinition;
@@ -162,8 +161,8 @@ export class TrackMath {
     const groundY = sample.position.y + clampedLat * Math.sin(sample.banking);
 
     let guardrailHit: -1 | 0 | 1 = 0;
-    const fallTheme = Boolean(this.def.theme.fallOnNoGuardrail);
-    const guardrailLimit = roadHalfWidth + (fallTheme ? 1.4 : GUARDRAIL_OFFSET_FROM_ROAD);
+    const isElevated = this.def.environment === 'neon' || this.def.environment === 'skyway';
+    const guardrailLimit = roadHalfWidth + (isElevated ? 1.55 : 4.2);
 
     if (lateralOffset < -guardrailLimit && sample.guardrailLeft) {
       guardrailHit = -1;
@@ -172,17 +171,14 @@ export class TrackMath {
     }
 
     let surface: SurfaceType = 'asphalt';
-    const fellOffLeft = fallTheme && !sample.guardrailLeft && lateralOffset < -(roadHalfWidth + 1.8);
-    const fellOffRight = fallTheme && !sample.guardrailRight && lateralOffset > roadHalfWidth + 1.8;
-
-    if (fellOffLeft || fellOffRight || absLat > roadHalfWidth + this.def.offroadMargin) {
+    if (absLat > roadHalfWidth + this.def.offroadMargin) {
       surface = 'out_of_bounds';
     } else if (absLat > curbHalfWidth) {
       surface = 'offroad';
     }
 
     const isOnBoostPad = this.checkBoostPads(sample.t, lateralOffset);
-    const rampHit = this.checkRamps(sample.t, lateralOffset);
+    const rampLaunchVelY = this.checkRamps(sample.t, lateralOffset);
 
     return {
       sampleIndex: bestIdx,
@@ -194,8 +190,8 @@ export class TrackMath {
       guardrailHit,
       guardrailLimit,
       isOnBoostPad,
-      rampLaunchVelY: rampHit.launchVelY,
-      isGliderRamp: rampHit.isGlider,
+      rampLaunchVelY,
+      isGliderRamp: false,
     };
   }
 
@@ -213,7 +209,7 @@ export class TrackMath {
     return false;
   }
 
-  private checkRamps(t: number, lateralOffset: number): { launchVelY: number; isGlider: boolean } {
+  private checkRamps(t: number, lateralOffset: number): number {
     const ramps: RampDef[] = this.def.ramps;
     for (let i = 0; i < ramps.length; i++) {
       const r = ramps[i];
@@ -221,9 +217,9 @@ export class TrackMath {
       if (dt > 0.5) dt = 1 - dt;
       const alongDist = dt * this.totalLength;
       if (alongDist <= r.length * 0.5 && Math.abs(lateralOffset - r.lateralOffset) <= r.width * 0.55) {
-        return { launchVelY: r.launchVelY, isGlider: Boolean(r.isGlider) };
+        return r.launchVelY;
       }
     }
-    return { launchVelY: 0, isGlider: false };
+    return 0;
   }
 }

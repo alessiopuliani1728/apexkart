@@ -11,7 +11,7 @@ export type ItemId =
   | 'sonic_horn'
   | 'ink_splash'
   | 'blast_bomb'
-  | 'coin_item';
+  | 'glider_wing';
 
 export interface ItemDef {
   id: ItemId;
@@ -134,12 +134,12 @@ export const ITEMS: Record<ItemId, ItemDef> = {
     charges: 1,
     canShield: true,
   },
-  coin_item: {
-    id: 'coin_item',
-    name: 'Moneta +2',
-    shortLabel: '🪙',
-    color: '#fde047',
-    hex: 0xfde047,
+  glider_wing: {
+    id: 'glider_wing',
+    name: 'Deltaplano 10s',
+    shortLabel: '🪂',
+    color: '#38bdf8',
+    hex: 0x38bdf8,
     charges: 1,
     canShield: false,
   },
@@ -150,42 +150,42 @@ export const ITEM_LIST: ItemId[] = Object.keys(ITEMS) as ItemId[];
 type WeightTable = [ItemId, number][];
 
 const PROB_1ST: WeightTable = [
-  ['coin_item', 28],
-  ['slick_oil', 28],
-  ['green_pulse', 24],
-  ['sonic_horn', 12],
-  ['nitro', 8],
+  ['slick_oil', 32],
+  ['green_pulse', 28],
+  ['sonic_horn', 16],
+  ['glider_wing', 14],
+  ['nitro', 10],
 ];
 
 const PROB_2_3: WeightTable = [
-  ['green_pulse', 16],
-  ['homing_seeker', 20],
-  ['nitro', 16],
-  ['slick_oil', 10],
-  ['triple_pulse', 12],
+  ['green_pulse', 15],
+  ['homing_seeker', 18],
+  ['nitro', 14],
+  ['glider_wing', 14],
+  ['triple_pulse', 11],
   ['blast_bomb', 10],
-  ['sonic_horn', 8],
-  ['ink_splash', 8],
+  ['sonic_horn', 9],
+  ['ink_splash', 9],
 ];
 
 const PROB_4_5: WeightTable = [
-  ['homing_seeker', 18],
-  ['triple_nitro', 20],
-  ['triple_pulse', 14],
-  ['blast_bomb', 12],
-  ['ink_splash', 12],
-  ['nitro', 10],
-  ['hyper_star', 9],
-  ['apex_drone', 5],
+  ['homing_seeker', 17],
+  ['triple_nitro', 19],
+  ['glider_wing', 14],
+  ['triple_pulse', 12],
+  ['blast_bomb', 11],
+  ['ink_splash', 10],
+  ['hyper_star', 10],
+  ['apex_drone', 7],
 ];
 
 const PROB_6TH: WeightTable = [
-  ['triple_nitro', 28],
+  ['triple_nitro', 26],
   ['hyper_star', 22],
   ['apex_drone', 16],
+  ['glider_wing', 12],
   ['emp_storm', 12],
   ['homing_seeker', 12],
-  ['blast_bomb', 10],
 ];
 
 export function rollItemForRank(rank: number): ItemId {

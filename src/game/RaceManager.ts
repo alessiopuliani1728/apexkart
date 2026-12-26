@@ -39,8 +39,8 @@ export class RaceManager {
   private finishCounter = 0;
   private finalLapTriggered = false;
 
-  constructor(trackMath: TrackMath) {
-    this.buildCoins(trackMath);
+  constructor(_trackMath: TrackMath) {
+    // Coins removed per user request
   }
 
   public addRacer(character: CharacterDef, isPlayer: boolean, physics: KartPhysics): RacerEntry {
@@ -85,55 +85,6 @@ export class RaceManager {
       c.active = true;
       c.respawnTimer = 0;
       c.mesh.visible = true;
-    }
-  }
-
-  private buildCoins(trackMath: TrackMath): void {
-    const geo = new THREE.CylinderGeometry(0.65, 0.65, 0.18, 12);
-    geo.rotateX(Math.PI / 2);
-    const mat = new THREE.MeshLambertMaterial({ color: 0xfacc15, emissive: 0x713f12 });
-
-    // Place 7 lines of 4 Volt-Coins along key parts of the track
-    const lines = [
-      { startT: 0.08, lateral: -3.2, count: 4 },
-      { startT: 0.20, lateral: 3.4, count: 4 },
-      { startT: 0.36, lateral: -2.8, count: 4 },
-      { startT: 0.50, lateral: 2.5, count: 4 },
-      { startT: 0.68, lateral: -3.5, count: 4 },
-      { startT: 0.80, lateral: 3.0, count: 4 },
-      { startT: 0.90, lateral: 9.5, count: 3 }, // Grass shortcut reward coins!
-    ];
-
-    for (const line of lines) {
-      for (let i = 0; i < line.count; i++) {
-        const t = (line.startT + i * 0.011) % 1;
-        const s = trackMath.getSampleAtT(t);
-        const pos = s.position.clone().addScaledVector(s.right, line.lateral);
-        pos.y += 0.95;
-
-        const mesh = new THREE.Mesh(geo, mat);
-        mesh.position.copy(pos);
-        mesh.castShadow = true;
-        this.coinGroup.add(mesh);
-
-        this.coins.push({ mesh, position: pos, active: true, respawnTimer: 0 });
-      }
-    }
-    // Place suspended aerial Volt-Coins in an arc after each Blue Glider Pad
-    for (const ramp of trackMath.def.ramps) {
-      if (!ramp.isGlider) continue;
-      for (let i = 1; i <= 4; i++) {
-        const t = (ramp.t + i * 0.014) % 1;
-        const s = trackMath.getSampleAtT(t);
-        const arcH = Math.sin((i / 5) * Math.PI) * 9.5 + 3.5;
-        const pos = s.position.clone().addScaledVector(s.right, ramp.lateralOffset);
-        pos.y += arcH;
-
-        const mesh = new THREE.Mesh(geo, mat);
-        mesh.position.copy(pos);
-        this.coinGroup.add(mesh);
-        this.coins.push({ mesh, position: pos, active: true, respawnTimer: 0 });
-      }
     }
   }
 
