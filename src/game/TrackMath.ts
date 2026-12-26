@@ -46,7 +46,7 @@ export class TrackMath {
   public readonly totalLength: number;
   public readonly sampleCount: number;
 
-  constructor(def: TrackDefinition, sampleCount = 360) {
+  constructor(def: TrackDefinition, sampleCount = 640) {
     this.def = def;
     this.sampleCount = sampleCount;
 
@@ -122,7 +122,7 @@ export class TrackMath {
     let bestDistSq = Infinity;
 
     if (hintIndex !== undefined) {
-      const window = 24;
+      const window = 36;
       for (let d = -window; d <= window; d++) {
         const idx = ((hintIndex + d) % this.sampleCount + this.sampleCount) % this.sampleCount;
         const p = this.samples[idx].position;

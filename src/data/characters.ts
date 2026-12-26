@@ -73,7 +73,7 @@ export const CHARACTERS: CharacterDef[] = [
     stats: { vel: 5, acc: 2, man: 2, pes: 5, mtb: 2 },
     perkId: 'heavyArmor',
     perkName: 'Heavy Armor',
-    perkDesc: 'Perde solo 1 moneta quando viene colpito.',
+    perkDesc: 'Riduce del 30% la durata di testacoda ed effetti EMP.',
     palette: { primary: 0xf97316, secondary: 0x1e293b, helmet: 0xfb923c },
     dotColor: '#f97316',
   },

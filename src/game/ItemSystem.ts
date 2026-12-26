@@ -161,8 +161,8 @@ export class ItemSystem {
     const singleMat = new THREE.MeshLambertMaterial({ map: singleTex, transparent: true, opacity: 0.9 });
     const doubleMat = new THREE.MeshLambertMaterial({ map: doubleTex, transparent: true, opacity: 0.94, emissive: 0x3b1f05 });
 
-    const rows = [0.15, 0.42, 0.68, 0.88];
-    const offsets = [-5.4, -1.8, 1.8, 5.4];
+    const rows = [0.07, 0.21, 0.35, 0.50, 0.67, 0.85];
+    const offsets = [-5.1, -1.7, 1.7, 5.1];
 
     rows.forEach((t, rowIdx) => {
       const s = trackMath.getSampleAtT(t);
@@ -170,7 +170,7 @@ export class ItemSystem {
         // Place Double Item Boxes at key spots (outer/center alternating)
         const isDouble = (rowIdx + colIdx) % 3 === 1;
         const pos = s.position.clone().addScaledVector(s.right, lat);
-        pos.y += 1.45;
+        pos.y += 1.45 + lat * Math.sin(s.banking);
 
         let mesh: THREE.Object3D;
         if (isDouble) {

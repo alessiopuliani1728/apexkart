@@ -3,6 +3,7 @@ import type { InputState } from '../input/InputManager';
 import type { ItemSystem } from '../game/ItemSystem';
 import type { RaceManager, RacerEntry } from '../game/RaceManager';
 import type { TrackMath } from '../game/TrackMath';
+import { getCharacterPortraitUrl } from './CharacterPortraits';
 
 interface MapBounds {
   minX: number;
@@ -48,8 +49,10 @@ export class HUD {
   private readonly finishListEl: HTMLDivElement;
   private readonly mapCanvas: HTMLCanvasElement;
   private readonly mapCtx: CanvasRenderingContext2D;
+  private readonly pilotFaceEl: HTMLImageElement;
   private mapBounds: MapBounds;
   private lastRank = -1;
+  private lastCharId = '';
 
   constructor(parent: HTMLElement, trackMath: TrackMath) {
     this.root = document.createElement('div');
@@ -114,8 +117,9 @@ export class HUD {
         <div class="finish-hint">Premi <strong>A / R</strong> per rigiocare · <strong>B / Esc</strong> Menu</div>
       </div>
 
-      <!-- Bottom-Left: Checkered Flag Laps (1/3) -->
+      <!-- Bottom-Left: Pilot Portrait + Checkered Flag Laps (1/3) -->
       <div class="hud-bottom-left">
+        <img class="hud-pilot-face" data-role="pilot-face" alt="Pilota" />
         <div class="mk8-pill lap-pill">
           <span class="flag-icon">⚑</span>
           <span class="mk8-num mono" data-role="lap">1/3</span>
@@ -166,6 +170,7 @@ export class HUD {
     this.finishListEl = this.root.querySelector('[data-role="finish-list"]') as HTMLDivElement;
     this.mapCanvas = this.root.querySelector('[data-role="minimap"]') as HTMLCanvasElement;
     this.mapCtx = this.mapCanvas.getContext('2d')!;
+    this.pilotFaceEl = this.root.querySelector('[data-role="pilot-face"]') as HTMLImageElement;
     this.mapBounds = this.computeMapBounds(trackMath);
   }
 
@@ -219,6 +224,12 @@ export class HUD {
 
     this.badgeEl.classList.toggle('gamepad', input.gamepadConnected);
     this.badgeTextEl.textContent = input.gamepadConnected ? 'Gamepad Connesso' : 'Tastiera';
+
+    if (player.character.id !== this.lastCharId) {
+      this.lastCharId = player.character.id;
+      this.pilotFaceEl.src = getCharacterPortraitUrl(player.character.id);
+      this.pilotFaceEl.style.borderColor = player.character.dotColor;
+    }
 
     this.lapEl.textContent = `${Math.min(player.lap, race.totalLaps)}/${race.totalLaps}`;
     this.timeEl.textContent = formatTime(player.finished ? player.finishTime : race.raceTime);
@@ -353,7 +364,7 @@ export class HUD {
       this.statusEl.style.color = colors[st.driftLevel];
     } else if (st.surface === 'offroad') {
       this.statusEl.textContent = 'FUORISTRADA';
-      this.statusEl.style.color = '#86efac';
+      this.statusEl.style.color = '#fb923c';
     } else {
       this.statusEl.textContent = '';
     }
@@ -375,7 +386,7 @@ export class HUD {
           (r) => `
           <div class="finish-row ${r.isPlayer ? 'me' : ''}">
             <span>${r.rank}°</span>
-            <span class="dot" style="background:${r.character.dotColor}"></span>
+            <img class="char-avatar-sm" src="${getCharacterPortraitUrl(r.character.id)}" alt="${r.character.name}" />
             <span class="name">${r.character.name}${r.isPlayer ? ' (TU)' : ''}</span>
             <span class="mono">${r.finished ? formatTime(r.finishTime) : 'In gara'}</span>
           </div>`,
@@ -397,17 +408,17 @@ export class HUD {
     const toY = (z: number) => offsetY + (z - minZ) * scale;
 
     ctx.beginPath();
-    for (let i = 0; i < tm.samples.length; i += 2) {
+    for (let i = 0; i < tm.samples.length; i += 3) {
       const p = tm.samples[i].position;
       if (i === 0) ctx.moveTo(toX(p.x), toY(p.z));
       else ctx.lineTo(toX(p.x), toY(p.z));
     }
     ctx.closePath();
-    ctx.strokeStyle = 'rgba(15, 23, 42, 0.55)';
-    ctx.lineWidth = 8;
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.65)';
+    ctx.lineWidth = 8.5;
     ctx.stroke();
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
-    ctx.lineWidth = 3.2;
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.88)';
+    ctx.lineWidth = 3.4;
     ctx.stroke();
 
     const s0 = tm.samples[0].position;
@@ -416,16 +427,36 @@ export class HUD {
 
     const ordered = [...racers].sort((a, b) => Number(a.isPlayer) - Number(b.isPlayer));
     for (const r of ordered) {
-      const p = r.physics.state.position;
-      const x = toX(p.x);
-      const y = toY(p.z);
-      ctx.beginPath();
-      ctx.arc(x, y, r.isPlayer ? 6.2 : 4.2, 0, Math.PI * 2);
-      ctx.fillStyle = r.character.dotColor;
-      ctx.fill();
-      ctx.lineWidth = r.isPlayer ? 2.6 : 1.3;
-      ctx.strokeStyle = r.isPlayer ? '#ffffff' : '#0f172a';
-      ctx.stroke();
+      const st = r.physics.state;
+      const x = toX(st.position.x);
+      const y = toY(st.position.z);
+      if (r.isPlayer) {
+        // Directional chevron arrow showing exact player heading!
+        const heading = Math.atan2(-Math.sin(st.moveYaw), -Math.cos(st.moveYaw));
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(-heading);
+        ctx.beginPath();
+        ctx.moveTo(0, -8.5);
+        ctx.lineTo(6.5, 6.5);
+        ctx.lineTo(0, 3.2);
+        ctx.lineTo(-6.5, 6.5);
+        ctx.closePath();
+        ctx.fillStyle = r.character.dotColor;
+        ctx.fill();
+        ctx.lineWidth = 2.2;
+        ctx.strokeStyle = '#ffffff';
+        ctx.stroke();
+        ctx.restore();
+      } else {
+        ctx.beginPath();
+        ctx.arc(x, y, 4.3, 0, Math.PI * 2);
+        ctx.fillStyle = r.character.dotColor;
+        ctx.fill();
+        ctx.lineWidth = 1.4;
+        ctx.strokeStyle = '#0f172a';
+        ctx.stroke();
+      }
     }
   }
 }

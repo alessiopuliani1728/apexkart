@@ -45,26 +45,33 @@ const sceneManager = new SceneManager(appEl, TRACKS[0].theme);
 const worldGroup = new THREE.Group();
 sceneManager.scene.add(worldGroup);
 
-// 3D Garage Turntable & Golden Trophy Showcase Group (elevated cleanly above track)
-const SHOWCASE_Y = 180;
+// 3D Garage Turntable & Golden Trophy Showcase Group (bright metallic pad + dedicated spotlight)
+const SHOWCASE_Y = 220;
 const showcaseGroup = new THREE.Group();
 showcaseGroup.position.set(0, SHOWCASE_Y, 0);
 showcaseGroup.visible = false;
 sceneManager.scene.add(showcaseGroup);
 
 const pedestal = new THREE.Mesh(
-  new THREE.CylinderGeometry(2.65, 3.05, 0.5, 24),
-  new THREE.MeshLambertMaterial({ color: 0x1e293b }),
+  new THREE.CylinderGeometry(2.75, 3.15, 0.45, 28),
+  new THREE.MeshLambertMaterial({ color: 0x334155, emissive: 0x0f172a }),
 );
-pedestal.position.y = -0.25;
+pedestal.position.y = -0.24;
+const pedestalTop = new THREE.Mesh(
+  new THREE.CylinderGeometry(2.55, 2.55, 0.06, 28),
+  new THREE.MeshLambertMaterial({ color: 0x64748b }),
+);
+pedestalTop.position.y = 0.01;
 const pedestalRing = new THREE.Mesh(
-  new THREE.TorusGeometry(2.7, 0.08, 8, 32),
+  new THREE.TorusGeometry(2.76, 0.09, 8, 36),
   new THREE.MeshBasicMaterial({ color: 0x38bdf8 }),
 );
 pedestalRing.rotation.x = Math.PI / 2;
-pedestalRing.position.y = 0.02;
+pedestalRing.position.y = 0.03;
+const showcaseLight = new THREE.PointLight(0xffffff, 2.2, 24);
+showcaseLight.position.set(-2.5, 4.5, 5.5);
 const showcaseTurntable = new THREE.Group();
-showcaseGroup.add(pedestal, pedestalRing, showcaseTurntable);
+showcaseGroup.add(pedestal, pedestalTop, pedestalRing, showcaseLight, showcaseTurntable);
 
 const trophyMesh = createGoldenTrophy();
 trophyMesh.scale.setScalar(1.05);
@@ -73,13 +80,14 @@ trophyMesh.visible = false;
 showcaseTurntable.add(trophyMesh);
 
 let showcaseKart: KartMesh | null = null;
-function rebuildShowcaseKart(charIdx: number, vehicle: VehicleConfig): void {
+function rebuildShowcaseKart(charIdx: number, vehicle: VehicleConfig, showGlider = false): void {
   if (showcaseKart) {
     showcaseTurntable.remove(showcaseKart.root);
   }
-  showcaseKart = new KartMesh(CHARACTERS[charIdx].palette, vehicle);
+  const ch = CHARACTERS[charIdx];
+  showcaseKart = new KartMesh(ch.palette, vehicle, ch.id);
   showcaseKart.root.position.set(0, 0.05, 0);
-  showcaseKart.setGliderPreview(true);
+  showcaseKart.setGliderPreview(showGlider);
   showcaseTurntable.add(showcaseKart.root);
 }
 
@@ -100,8 +108,8 @@ const celebrateAI = new AIController(0);
 const hud = new HUD(appEl, trackMath);
 hud.setVisible(false);
 const menus = new Menus(appEl);
-menus.onPreviewChange = (charIdx, vehicle) => rebuildShowcaseKart(charIdx, vehicle);
-rebuildShowcaseKart(0, DEFAULT_VEHICLE_CONFIG);
+menus.onPreviewChange = (charIdx, vehicle, showGlider) => rebuildShowcaseKart(charIdx, vehicle, showGlider);
+rebuildShowcaseKart(0, DEFAULT_VEHICLE_CONFIG, false);
 
 let appState: AppState = 'MENU';
 let currentMode: GameMode = 'gp';
@@ -123,6 +131,7 @@ let goBannerColor = '#22c55e';
 let menuOrbitAngle = 0;
 let postRaceOrbitAngle = 0;
 let celebrateHopTimer = 0;
+let sceneryTime = 0;
 
 // Audio edge-detection trackers for player events
 let prevBoostTimer = 0;
@@ -132,6 +141,19 @@ let prevRoulette = 0;
 let prevCharges = 0;
 let prevLap = 1;
 let prevGliding = false;
+
+function animateTrackLandmarks(dt: number): void {
+  sceneryTime += dt;
+  for (const tex of builtTrack.boostTextures) {
+    tex.offset.y -= dt * 1.8;
+  }
+  for (const sp of builtTrack.spinners) {
+    sp.obj.rotation[sp.axis] += sp.speed * dt;
+  }
+  for (const bob of builtTrack.bobbers) {
+    bob.obj.position.y = bob.baseY + Math.sin(sceneryTime * 1.4 + bob.phase) * bob.amp;
+  }
+}
 
 function clearWorld(): void {
   while (worldGroup.children.length > 0) {
@@ -188,7 +210,7 @@ function loadRace(mode: GameMode, charIdx: number, trackIdx: number): void {
           wheelStyle: cpuWheelStyles[idx % cpuWheelStyles.length],
           gliderColor: char.palette.primary,
         };
-    const mesh = new KartMesh(char.palette, cfg);
+    const mesh = new KartMesh(char.palette, cfg, char.id);
     worldGroup.add(mesh.root);
     kartMeshes.push(mesh);
     allPhysics.push(physics);
@@ -207,7 +229,6 @@ function loadRace(mode: GameMode, charIdx: number, trackIdx: number): void {
     itemSystem.giveItem(playerRacer.id, 'triple_nitro');
   }
 
-  // Sync kart meshes to starting grid before intro flyover
   for (let i = 0; i < raceManager.racers.length; i++) {
     kartMeshes[i].sync(raceManager.racers[i].physics.state, FIXED_DT);
   }
@@ -264,7 +285,6 @@ function finishRace(): void {
     return;
   }
 
-  // Grand Prix cumulative standings with prevRank delta tracking
   const standings: StandingRow[] = raceManager.racers.map((r) => {
     const pts = GP_POINTS[Math.min(GP_POINTS.length - 1, Math.max(0, r.rank - 1))];
     const total = (gpPointsMap.get(r.id) ?? 0) + pts;
@@ -305,6 +325,7 @@ function handleMenuAction(action: NonNullable<ReturnType<Menus['update']>>): voi
     loadRace('gp', currentCharIdx, gpRaceIdx);
   } else if (action.type === 'to_main') {
     appState = 'MENU';
+    showcaseGroup.visible = false;
     hud.setVisible(false);
     menus.show('main');
   }
@@ -319,7 +340,6 @@ function stepFixed(dt: number): void {
     sound.unlock();
   }
 
-  // Handle interactive menu/pause/podium/TT-finish screens
   const isPostRaceDrawer = appState === 'POST_RACE' && menus.screen === 'gp_standings';
   const isMenuBlocking =
     appState === 'MENU' ||
@@ -337,33 +357,36 @@ function stepFixed(dt: number): void {
       return;
     }
 
+    animateTrackLandmarks(dt);
+
     if (menus.screen === 'character' || menus.screen === 'podium') {
       showcaseGroup.visible = true;
       const isPodium = menus.screen === 'podium';
       if (showcaseKart) showcaseKart.root.visible = !isPodium;
       trophyMesh.visible = isPodium;
-      showcaseTurntable.rotation.y += dt * (isPodium ? 1.15 : 0.75);
-      // Offset camera target slightly right so 3D showcase sits cleanly in the left half
-      sceneManager.camera.fov = 46;
+      showcaseTurntable.rotation.y += dt * (isPodium ? 1.15 : 0.78);
+      // Offset camera target right so 3D showcase sits centered in the left half with zero overlap!
+      sceneManager.camera.fov = 45;
       sceneManager.camera.updateProjectionMatrix();
-      sceneManager.camera.position.set(1.6, SHOWCASE_Y + (isPodium ? 2.6 : 2.3), 7.6);
-      sceneManager.camera.lookAt(1.35, SHOWCASE_Y + (isPodium ? 1.65 : 1.05), 0);
+      sceneManager.camera.position.set(1.9, SHOWCASE_Y + (isPodium ? 2.55 : 2.15), 7.8);
+      sceneManager.camera.lookAt(1.85, SHOWCASE_Y + (isPodium ? 1.65 : 0.95), 0);
     } else {
       showcaseGroup.visible = false;
       if (appState === 'MENU') {
-        menuOrbitAngle += dt * 0.16;
+        menuOrbitAngle += dt * 0.14;
+        sceneManager.camera.fov = 62;
+        sceneManager.camera.updateProjectionMatrix();
         sceneManager.camera.position.set(
-          95 + Math.cos(menuOrbitAngle) * 165,
-          58,
-          15 + Math.sin(menuOrbitAngle) * 165,
+          175 + Math.cos(menuOrbitAngle) * 260,
+          72,
+          25 + Math.sin(menuOrbitAngle) * 260,
         );
-        sceneManager.camera.lookAt(95, 2, 15);
+        sceneManager.camera.lookAt(175, 16, 25);
       }
     }
     return;
   }
 
-  // Post-race drawer still accepts menu actions while race camera orbits behind it!
   if (isPostRaceDrawer) {
     if (input.menuUp || input.menuDown) sound.playMenuClick(false);
     if (input.menuConfirm) sound.playMenuClick(true);
@@ -390,19 +413,19 @@ function stepFixed(dt: number): void {
   if (appState === 'INTRO') {
     introTimer -= dt;
     const progress = 1 - Math.max(0, introTimer / INTRO_DURATION);
-    const tCam = (0.04 + progress * 0.42) % 1;
-    const tLook = (tCam + 0.08) % 1;
+    const tCam = (0.04 + progress * 0.36) % 1;
+    const tLook = (tCam + 0.07) % 1;
     const sCam = trackMath.getSampleAtT(tCam);
     const sLook = trackMath.getSampleAtT(tLook);
     const sideOffset = Math.sin(progress * Math.PI) * 14;
 
     sceneManager.camera.position.set(
       sCam.position.x + sCam.right.x * sideOffset,
-      sCam.position.y + 13 - progress * 5,
+      sCam.position.y + 14 - progress * 5,
       sCam.position.z + sCam.right.z * sideOffset,
     );
     sceneManager.camera.lookAt(sLook.position.x, sLook.position.y + 2, sLook.position.z);
-    for (const tex of builtTrack.boostTextures) tex.offset.y -= dt * 1.8;
+    animateTrackLandmarks(dt);
 
     hud.update(
       playerRacer,
@@ -411,7 +434,7 @@ function stepFixed(dt: number): void {
       trackMath,
       input,
       TRACKS[currentTrackIdx].name,
-      `${currentCC}cc · Premi A per saltare`,
+      `${currentCC}cc · ${Math.round(trackMath.totalLength)}m · Premi A per saltare`,
       '#38bdf8',
       true,
     );
@@ -496,7 +519,6 @@ function stepFixed(dt: number): void {
         itemSystem.hazards,
       );
       if (r.isPlayer && r.finished) {
-        // Celebratory happy hops during post-race autopilot
         celebrateHopTimer -= dt;
         if (celebrateHopTimer <= 0 && r.physics.state.hopY <= 0.001) {
           aiIn.driftPressed = true;
@@ -518,7 +540,6 @@ function stepFixed(dt: number): void {
   itemSystem.step(dt, raceManager.racers, input, trackMath, canMove);
   raceManager.step(dt, trackMath, canMove);
 
-  // Trigger procedural SFX + Referee Drone signs for player events
   const pst = playerRacer.physics.state;
   const pSlot = itemSystem.slots.get(playerRacer.id);
   if (pst.driftLevelJustUp !== 0) sound.playDriftTier(pst.driftLevelJustUp);
@@ -571,23 +592,19 @@ function stepFixed(dt: number): void {
   sceneManager.updateEffects(pst, dt);
 
   if (isPostRaceDrawer) {
-    // Cinematic close-up orbit around the celebrating player kart on the left half of screen
     postRaceOrbitAngle += dt * 0.72;
     const radius = 6.2;
     const camX = pst.position.x + Math.sin(postRaceOrbitAngle) * radius;
     const camZ = pst.position.z + Math.cos(postRaceOrbitAngle) * radius;
     sceneManager.camera.position.set(camX, pst.position.y + 2.55, camZ);
-    // Offset lookAt slightly to the right of camera so kart sits nicely to the left of the standings drawer
-    const rightX = Math.cos(postRaceOrbitAngle) * 1.45;
-    const rightZ = -Math.sin(postRaceOrbitAngle) * 1.45;
+    const rightX = Math.cos(postRaceOrbitAngle) * 1.55;
+    const rightZ = -Math.sin(postRaceOrbitAngle) * 1.55;
     sceneManager.camera.lookAt(pst.position.x + rightX, pst.position.y + 1.05, pst.position.z + rightZ);
   } else {
     sceneManager.updateCamera(pst, input.lookBack, dt);
   }
 
-  for (const tex of builtTrack.boostTextures) {
-    tex.offset.y -= dt * 1.8;
-  }
+  animateTrackLandmarks(dt);
 
   hud.update(
     playerRacer,

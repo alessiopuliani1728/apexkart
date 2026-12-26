@@ -122,12 +122,15 @@ export class RefereeDrone {
       this.signMesh.visible = false;
       this.beamMesh.visible = true;
     } else {
-      // Fly cleanly in front-right of player facing the camera
-      const dist = counting ? 5.6 : 6.4;
+      // Fly cleanly in front-right of player so center HUD countdown text never overlaps!
+      const dist = counting ? 5.8 : 6.5;
+      const rightX = Math.cos(playerState.moveYaw);
+      const rightZ = -Math.sin(playerState.moveYaw);
+      const sideShift = counting ? 1.85 : 1.4;
       this.root.position.set(
-        playerState.position.x + fwdX * dist,
-        playerState.position.y + 3.1 + bobY,
-        playerState.position.z + fwdZ * dist,
+        playerState.position.x + fwdX * dist + rightX * sideShift,
+        playerState.position.y + 2.85 + bobY,
+        playerState.position.z + fwdZ * dist + rightZ * sideShift,
       );
       this.beamMesh.visible = false;
       this.lightsGroup.visible = counting;

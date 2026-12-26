@@ -968,3 +968,113 @@ canvas {
   padding: 10px;
   text-align: center;
 }
+
+/* === Deluxe Polish: Character Portraits, Track Map Previews & Banner Spacing === */
+.nowrap {
+  white-space: nowrap;
+}
+
+.roster-strip-banner {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+  margin: -4px 0 16px;
+}
+
+.roster-mini-face {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.72);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.45);
+}
+
+.char-face-grid {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.char-face-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 5px 3px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.75);
+  border: 2px solid rgba(255, 255, 255, 0.16);
+  color: #e2e8f0;
+  font-size: 10px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.char-face-btn img {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+}
+
+.char-face-btn.selected {
+  border-color: #facc15;
+  background: rgba(56, 189, 248, 0.28);
+  transform: scale(1.05);
+}
+
+.perk-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+
+.perk-header .perk-desc {
+  margin-bottom: 4px;
+  font-size: 12px;
+}
+
+.char-avatar-lg {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  border: 2px solid #facc15;
+  flex-shrink: 0;
+}
+
+.char-avatar-sm {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 1.5px solid #ffffff;
+  object-fit: cover;
+}
+
+.hud-pilot-face {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  border: 3px solid #facc15;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.55);
+  background: rgba(15, 23, 42, 0.8);
+}
+
+.track-tile-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.track-mini-svg {
+  flex-shrink: 0;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.center-banner {
+  top: 23%;
+}
+

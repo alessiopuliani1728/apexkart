@@ -246,8 +246,9 @@ export class KartPhysics {
     const s = this.state;
     // Completely immune while gliding in the air!
     if (s.gliding || s.starTimer > 0 || s.invulnerableTimer > 0 || s.respawnTimer > 0) return false;
-    s.spinoutTimer = Math.max(s.spinoutTimer, duration);
-    s.invulnerableTimer = duration + 0.6;
+    const effDur = s.perkId === 'heavyArmor' ? duration * 0.7 : duration;
+    s.spinoutTimer = Math.max(s.spinoutTimer, effDur);
+    s.invulnerableTimer = effDur + 0.6;
     s.driftDir = 0;
     s.driftCharge = 0;
     s.driftLevel = 0;
@@ -271,7 +272,8 @@ export class KartPhysics {
   public applyEmp(duration = 4.5): boolean {
     const s = this.state;
     if (s.gliding || s.starTimer > 0 || s.respawnTimer > 0) return false;
-    s.empTimer = Math.max(s.empTimer, duration);
+    const effDur = s.perkId === 'heavyArmor' ? duration * 0.7 : duration;
+    s.empTimer = Math.max(s.empTimer, effDur);
     s.spinoutTimer = Math.max(s.spinoutTimer, 0.5);
     s.cameraShake = Math.max(s.cameraShake, 0.45);
     this.loseCoins();

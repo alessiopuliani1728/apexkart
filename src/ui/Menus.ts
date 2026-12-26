@@ -2,6 +2,7 @@ import { CHARACTERS, type CharacterDef } from '../data/characters';
 import { TRACKS, type TrackDefinition } from '../data/tracks';
 import type { InputState } from '../input/InputManager';
 import type { VehicleBodyStyle, VehicleConfig, WheelStyle } from '../render/KartMesh';
+import { buildTrackPreviewSvg, getCharacterPortraitUrl } from './CharacterPortraits';
 
 export type GameMode = 'gp' | 'single' | 'timetrial';
 export type EngineClass = 100 | 150 | 200;
@@ -48,6 +49,7 @@ const GLIDER_COLORS: { hex: number; label: string }[] = [
 ];
 
 const CC_OPTIONS: EngineClass[] = [100, 150, 200];
+const TRACK_ACCENTS = ['#22c55e', '#f59e0b', '#22d3ee', '#a855f7'];
 
 export function getBestTime(trackId: string): number | null {
   try {
@@ -98,7 +100,7 @@ export class Menus {
   public selectedGlider = 0;
   public selectedCC = 1; // default 150cc
 
-  public onPreviewChange: ((charIdx: number, vehicle: VehicleConfig) => void) | null = null;
+  public onPreviewChange: ((charIdx: number, vehicle: VehicleConfig, showGlider: boolean) => void) | null = null;
 
   private cursor = 0;
   private garageRow = 0; // 0=char, 1=body, 2=wheels, 3=glider, 4=cc
@@ -130,7 +132,7 @@ export class Menus {
 
   private notifyPreview(): void {
     if (this.onPreviewChange) {
-      this.onPreviewChange(this.selectedChar, this.getVehicleConfig());
+      this.onPreviewChange(this.selectedChar, this.getVehicleConfig(), this.garageRow === 3);
     }
   }
 
@@ -143,6 +145,7 @@ export class Menus {
     this.root.classList.toggle('side-right', isSplit);
     if (screen === 'character') this.notifyPreview();
     if (screen !== 'none') this.render();
+    else this.root.innerHTML = '';
   }
 
   public showGpResults(standings: StandingRow[], gpRaceIndex: number, isFinalPodium: boolean, isSingle = false): void {
@@ -158,17 +161,18 @@ export class Menus {
   }
 
   public update(input: InputState): MenuAction | null {
+    // Process pending mouse click actions BEFORE checking screen === 'none'!
+    if (this.pendingClickAction) {
+      const act = this.pendingClickAction;
+      this.pendingClickAction = null;
+      return act;
+    }
+
     if (this.screen === 'none') return null;
 
     if (input.gamepadConnected !== this.lastGamepadConnected) {
       this.lastGamepadConnected = input.gamepadConnected;
       this.render();
-    }
-
-    if (this.pendingClickAction) {
-      const act = this.pendingClickAction;
-      this.pendingClickAction = null;
-      return act;
     }
 
     if (this.screen === 'main') {
@@ -183,8 +187,8 @@ export class Menus {
     }
 
     if (this.screen === 'character') {
-      if (input.menuUp) { this.garageRow = (this.garageRow + 4) % 5; this.render(); }
-      if (input.menuDown) { this.garageRow = (this.garageRow + 1) % 5; this.render(); }
+      if (input.menuUp) { this.garageRow = (this.garageRow + 4) % 5; this.notifyPreview(); this.render(); }
+      if (input.menuDown) { this.garageRow = (this.garageRow + 1) % 5; this.notifyPreview(); this.render(); }
       const dir = input.menuRight ? 1 : input.menuLeft ? -1 : 0;
       if (dir !== 0) {
         if (this.garageRow === 0) this.selectedChar = (this.selectedChar + dir + CHARACTERS.length) % CHARACTERS.length;
@@ -283,15 +287,19 @@ export class Menus {
     let body = '';
     if (this.screen === 'main') {
       const modes = [
-        { title: 'GRAN PREMIO — COPPA APEX', desc: '4 gare consecutive (3 giri) · 6 piloti · Classifica a punti e Podio 3D' },
+        { title: 'GRAN PREMIO — COPPA APEX', desc: '4 circuiti estesi (3 giri) · 6 piloti · Classifica a punti e Podio 3D' },
         { title: 'CORSA SINGOLA', desc: 'Scegli pilota, veicolo, cilindrata e circuito contro 5 CPU' },
         { title: 'PROVA A TEMPO (TIME TRIAL)', desc: 'Da solo in pista · 3 Nitro Cell · Salva i tuoi record' },
       ];
+      const rosterPreview = CHARACTERS.map(
+        (c) => `<img class="roster-mini-face" src="${getCharacterPortraitUrl(c.id)}" alt="${c.name}" title="${c.name}" />`,
+      ).join('');
       body = `
         <div class="menu-card main-card">
           <div class="menu-top-bar">${this.badgeHtml()}<span class="menu-nav-tip">D-Pad/Stick · A Conferma · B Indietro</span></div>
           <h1 class="game-title">TURBO APEX KART</h1>
-          <p class="game-sub">Arcade Kart Racing 3D · MK8 Edition</p>
+          <p class="game-sub">Arcade Kart Racing 3D · Deluxe Edition</p>
+          <div class="roster-strip-banner">${rosterPreview}</div>
           <div class="menu-list">
             ${modes
               .map(
@@ -313,10 +321,19 @@ export class Menus {
         { label: 'DELTAPLANO', val: GLIDER_COLORS[this.selectedGlider].label },
         { label: 'CILINDRATA', val: `${CC_OPTIONS[this.selectedCC]}cc` },
       ];
+      const facesHtml = CHARACTERS.map(
+        (c, idx) => `
+          <button class="char-face-btn ${this.selectedChar === idx ? 'selected' : ''}" data-char-pick="${idx}" title="${c.name}">
+            <img src="${getCharacterPortraitUrl(c.id)}" alt="${c.name}" />
+            <span>${c.name}</span>
+          </button>`,
+      ).join('');
+
       body = `
         <div class="menu-card garage-card">
           <div class="menu-top-bar">${this.badgeHtml()}<span class="menu-nav-tip">▲▼ Riga · ◀▶ Cambia · A Avvia</span></div>
           <h2>GARAGE 3D</h2>
+          <div class="char-face-grid">${facesHtml}</div>
           <div class="garage-rows">
             ${rows
               .map(
@@ -341,9 +358,14 @@ export class Menus {
               ${statBar('MTB', ch.stats.mtb)}
             </div>
             <div class="char-perk">
-              <div class="perk-title">${ch.perkName}</div>
-              <div class="perk-desc">${ch.perkDesc}</div>
-              <button class="confirm-cta" data-confirm="1">CONFERMA ▶ (A)</button>
+              <div class="perk-header">
+                <img class="char-avatar-lg" src="${getCharacterPortraitUrl(ch.id)}" alt="${ch.name}" />
+                <div>
+                  <div class="perk-title">${ch.perkName}</div>
+                  <div class="perk-desc">${ch.perkDesc}</div>
+                </div>
+              </div>
+              <button class="confirm-cta nowrap" data-confirm="1">CONFERMA (A) ▶</button>
             </div>
           </div>
         </div>`;
@@ -358,8 +380,13 @@ export class Menus {
             ${TRACKS.map(
               (t, i) => `
               <button class="track-tile ${this.selectedTrack === i ? 'selected' : ''}" data-track="${i}">
-                <div class="track-name">${i + 1}. ${t.name}</div>
-                <div class="track-diff">${t.difficulty}</div>
+                <div class="track-tile-row">
+                  <div>
+                    <div class="track-name">${i + 1}. ${t.name}</div>
+                    <div class="track-diff">${t.difficulty}</div>
+                  </div>
+                  ${buildTrackPreviewSvg(t.controlPoints, TRACK_ACCENTS[i % TRACK_ACCENTS.length])}
+                </div>
               </button>`,
             ).join('')}
           </div>
@@ -369,7 +396,7 @@ export class Menus {
               <span>Boost Pad: ${tr.boostPads.length} · Rampe Trick: ${tr.ramps.length}</span>
               <span>Miglior Tempo: <strong>${best !== null ? fmtTime(best) : '--:--.--'}</strong></span>
             </div>
-            <button class="confirm-cta" data-confirm="1">AVVIA GARA ▶</button>
+            <button class="confirm-cta nowrap" data-confirm="1">AVVIA GARA ▶</button>
           </div>
         </div>`;
     } else if (this.screen === 'pause') {
@@ -425,14 +452,14 @@ export class Menus {
                 return `
                   <div class="finish-row slide-in ${r.isPlayer ? 'me' : ''}" style="animation-delay:${idx * 0.08}s">
                     <span>${newPos}°</span>
-                    <span class="dot" style="background:${r.character.dotColor}"></span>
+                    <img class="char-avatar-sm" src="${getCharacterPortraitUrl(r.character.id)}" alt="${r.character.name}" />
                     <span class="name">${r.character.name}${r.isPlayer ? ' (TU)' : ''}</span>
                     <span class="mono">${ptsCol}</span>
                   </div>`;
               })
               .join('')}
           </div>
-          <button class="confirm-cta" data-gp-next="1">
+          <button class="confirm-cta nowrap" data-gp-next="1">
             ${isPodium ? 'TORNA AL MENU (A)' : this.isSinglePostRace ? 'RIGIOCA (A)' : 'PROSSIMA GARA ▶ (A)'}
           </button>
           ${!isPodium ? '<button class="menu-btn compact-back" data-tt-menu="1"><div class="btn-title">MENU PRINCIPALE (B)</div></button>' : ''}
@@ -445,7 +472,7 @@ export class Menus {
           <p class="game-sub">${r.trackName}</p>
           <div class="tt-time">${fmtTime(r.time)}</div>
           <p class="game-sub">Miglior Tempo: ${r.best !== null ? fmtTime(r.best) : fmtTime(r.time)}</p>
-          <button class="confirm-cta" data-tt-retry="1">RIPROVA (A)</button>
+          <button class="confirm-cta nowrap" data-tt-retry="1">RIPROVA (A)</button>
           <button class="menu-btn" data-tt-menu="1"><div class="btn-title">TORNA AL MENU (B)</div></button>
         </div>`;
     }
@@ -461,6 +488,22 @@ export class Menus {
         this.cursor = idx;
         this.selectedMode = (['gp', 'single', 'timetrial'] as GameMode[])[idx];
         this.show('character');
+      });
+    });
+    this.root.querySelectorAll('[data-char-pick]').forEach((el) => {
+      el.addEventListener('click', () => {
+        this.selectedChar = Number((el as HTMLElement).dataset.charPick);
+        this.garageRow = 0;
+        this.notifyPreview();
+        this.render();
+      });
+    });
+    this.root.querySelectorAll('[data-grow]').forEach((el) => {
+      el.addEventListener('click', (e) => {
+        if ((e.target as HTMLElement).closest('[data-gstep]')) return;
+        this.garageRow = Number((el as HTMLElement).dataset.grow);
+        this.notifyPreview();
+        this.render();
       });
     });
     this.root.querySelectorAll('[data-gstep]').forEach((el) => {
@@ -488,7 +531,6 @@ export class Menus {
       if (this.screen === 'character' && this.selectedMode !== 'gp') {
         this.show('track');
       } else {
-        this.show('none');
         this.pendingClickAction = {
           type: 'start_race',
           mode: this.selectedMode,
@@ -497,29 +539,30 @@ export class Menus {
           vehicle: this.getVehicleConfig(),
           engineClass: this.getEngineClass(),
         };
+        this.show('none');
       }
     });
     this.root.querySelectorAll('[data-pause]').forEach((el) => {
       el.addEventListener('click', () => {
         const idx = Number((el as HTMLElement).dataset.pause);
-        this.show('none');
         this.pendingClickAction = idx === 0 ? { type: 'resume' } : idx === 1 ? { type: 'restart' } : { type: 'to_main' };
+        this.show('none');
       });
     });
     this.root.querySelector('[data-gp-next]')?.addEventListener('click', () => {
       const isPodium = this.screen === 'podium';
-      this.show(isPodium ? 'main' : 'none');
       this.pendingClickAction = {
         type: isPodium ? 'to_main' : this.isSinglePostRace ? 'restart' : 'next_gp_race',
       };
+      this.show(isPodium ? 'main' : 'none');
     });
     this.root.querySelector('[data-tt-retry]')?.addEventListener('click', () => {
-      this.show('none');
       this.pendingClickAction = { type: 'restart' };
+      this.show('none');
     });
     this.root.querySelector('[data-tt-menu]')?.addEventListener('click', () => {
-      this.show('main');
       this.pendingClickAction = { type: 'to_main' };
+      this.show('main');
     });
   }
 }

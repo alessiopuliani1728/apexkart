@@ -30,13 +30,13 @@ export class SceneManager {
   constructor(container: HTMLElement, theme: TrackTheme) {
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(theme.skyColor);
-    this.scene.fog = new THREE.Fog(theme.fogColor, 130, 520);
+    this.scene.fog = new THREE.Fog(theme.fogColor, 260, 1050);
 
     this.camera = new THREE.PerspectiveCamera(
       BASE_FOV,
       container.clientWidth / Math.max(1, container.clientHeight),
       0.2,
-      800,
+      1500,
     );
 
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
@@ -47,16 +47,16 @@ export class SceneManager {
     container.appendChild(this.renderer.domElement);
 
     // Lighting
-    this.hemiLight = new THREE.HemisphereLight(theme.ambientColor, 0x3b5c3b, 0.85);
+    this.hemiLight = new THREE.HemisphereLight(theme.ambientColor, 0x3b5c3b, 0.88);
     this.scene.add(this.hemiLight);
 
-    this.sunLight = new THREE.DirectionalLight(theme.sunColor, 1.15);
-    this.sunLight.position.set(120, 180, 90);
+    this.sunLight = new THREE.DirectionalLight(theme.sunColor, 1.18);
+    this.sunLight.position.set(170, 240, 120);
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.set(1024, 1024);
     this.sunLight.shadow.camera.near = 20;
-    this.sunLight.shadow.camera.far = 520;
-    const d = 220;
+    this.sunLight.shadow.camera.far = 780;
+    const d = 340;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
@@ -69,7 +69,7 @@ export class SceneManager {
 
   public applyTheme(theme: TrackTheme): void {
     this.scene.background = new THREE.Color(theme.skyColor);
-    this.scene.fog = new THREE.Fog(theme.fogColor, 130, 520);
+    this.scene.fog = new THREE.Fog(theme.fogColor, 260, 1050);
     this.hemiLight.color.setHex(theme.ambientColor);
     this.sunLight.color.setHex(theme.sunColor);
   }

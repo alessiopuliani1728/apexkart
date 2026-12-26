@@ -1,16 +1,16 @@
 # TURBO APEX KART — Progress Log
 
-## Stato: COMPLETO (Fasi 1–5 + MK8 Upgrade Sprint 1–3)
-- **Fase 1–5 (Core Game):** Engine 60Hz, 4 piste spline 3D, 6 piloti con perk, 5 CPU AI con rubber-banding, sistema oggetti completo, audio procedurale Web Audio, supporto completo Xbox Gamepad (A = Hop/Drift, RT = Accelera).
-- **MK8D Physics Overhaul:** Fisica drift 4-stadi a 2 vettori (`moveYaw`/`yaw`), sottosterzo/sovrasterzo modulabile, Mini-Turbo a 3 livelli con soglie reattive, camera elastica.
-- **Sprint 1:** Deltaplano procedurale, Trick Boost con anello arcobaleno, scintille/scie/FOV boost, Guarda Indietro (`Y`/`C`), restyling HUD stile MK8.
-- **Sprint 2 & Refinements:** Doppio slot oggetti + Double Item Box, Super Clacson, Inchiostro, Bomba a Tempo, Triple Pulse, ostacoli dinamici (nastri, massi, traffico, frecce curve), piste 3D rifinite con guardrail completi, rimozione monete, Deltaplano convertito in bonus a tempo (`glider_wing`, 10s, invulnerabilità in volo).
-- **Sprint 3 (Completato):**
-  - `src/render/KartMesh.ts`: 3 stili veicolo (`kart`/`bike`/`quad` con piega moto 2.1x), 3 set ruote (`standard`/`slick`/`monster`), colore deltaplano personalizzabile + preview live.
-  - `src/render/RefereeDrone.ts`: drone-arbitro 3D con semaforo `3-2-1-GO!`, cartelli `2/3`, `3/3`, `FINISH!`, raggio recupero fuori pista e Trofeo d'Oro 3D rotante (`createGoldenTrophy`).
-  - `src/ui/Menus.ts` & `src/style.css`: Garage 3D split-screen navigabile da joystick (+ cilindrata `100cc`/`150cc`/`200cc`), classifica post-gara animata a destra con `+pt` e frecce `▲`/`▼`, podio finale con valutazione 1–3 ★.
-  - `src/main.ts`: pedana rotante 3D per Garage/Trofeo, intro flyover 3s saltabile con `A`, scaling velocità CC, autopilota esultante con orbita camera al traguardo.
+## Stato: DELUXE EDITION COMPLETA (Fasi 1–5 + MK8 Sprint 1–3 + Deluxe Polish)
+- **Core & Fisica MK8D:** Engine 60Hz, drift 4-stadi a 2 vettori (`moveYaw`/`yaw`), Mini-Turbo 3 livelli, Trick Boost arcobaleno, Deltaplano a tempo (`glider_wing`, 10s, immune in volo), cilindrate `100cc`/`150cc`/`200cc`, audio Web Audio, supporto Xbox Gamepad (`A` = Hop/Drift, `RT` = Accelera).
+- **Volti Piloti 2D/3D (`CharacterPortraits.ts`, `KartMesh.ts`):**
+  - Ritratti espressivi procedurali per tutti i 6 piloti (Menu, Garage 3D, HUD, Classifiche, Podio).
+  - Piloti 3D con volto espressivo, accessori unici (visiera/ali Volt, orecchie Pip, coda Kora, corna cyber Nyx, cresta dino Rex, elmo/barba Bram), volante/manubrio e braccia animate.
+- **Circuiti Estesi (~1.600m) & Paesaggi Ricchi (`tracks.ts`, `TrackBuilder.ts`, `TrackScenery.ts`):**
+  - Asfalto ad alto contrasto + Rainbow Star-Road su Skyway, solette stradali 3D continue senza fessure, mini-mappe SVG 2D nella selezione pista.
+  - Landmark animati: Ruota Panoramica gigante, tribune in festa e mongolfiere col cesto (Solare); tunnel fossile di costole di dinosauro, cactus Saguaro e mulino (Canyon); gru portuali, navi cargo al neon e container (Neon); anelli giroscopici d'oro rotanti e cristalli fluttuanti (Skyway).
+- **Ostacoli Dinamici MK (`DynamicObstacles.ts`):** Chomper Snap-Bots a bordo chicane, scivolo minerario con massi e anelli d'allerta, Cyber-Truck con fari/stop in corsia, pendoli energetici oscillanti.
+- **Bugfix Playtest:** Ripristinata visibilità mesh asfalto/ponti, risolti click mouse su `AVVIA GARA` e `TORNA AL MENU`, separato `RefereeDrone` dal testo countdown, aggiornato perk `Heavy Armor` di Rex (-30% stordimento/EMP).
 
 ## Verifica
-- `npm run build` (`tsc --noEmit && vite build`): OK (0 errori).
-- Deploy automatico GitHub Pages: `https://alessiopuliani1728.github.io/apexkart/`
+- `npm run build` (`tsc --noEmit && vite build`) + Playtest Browser Live: OK (0 errori console).
+- Live Demo: `https://alessiopuliani1728.github.io/apexkart/`
