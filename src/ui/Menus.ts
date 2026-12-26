@@ -1,8 +1,10 @@
 import { CHARACTERS, type CharacterDef } from '../data/characters';
 import { TRACKS, type TrackDefinition } from '../data/tracks';
 import type { InputState } from '../input/InputManager';
+import type { VehicleBodyStyle, VehicleConfig, WheelStyle } from '../render/KartMesh';
 
 export type GameMode = 'gp' | 'single' | 'timetrial';
+export type EngineClass = 100 | 150 | 200;
 export type MenuScreen = 'none' | 'main' | 'character' | 'track' | 'pause' | 'gp_standings' | 'podium' | 'tt_finish';
 
 export interface StandingRow {
@@ -11,22 +13,41 @@ export interface StandingRow {
   lastRank: number;
   lastPoints: number;
   totalPoints: number;
+  prevRank: number;
   finishTime: number;
 }
 
 export interface MenuAction {
-  type:
-    | 'start_race'
-    | 'resume'
-    | 'restart'
-    | 'next_gp_race'
-    | 'to_main';
+  type: 'start_race' | 'resume' | 'restart' | 'next_gp_race' | 'to_main';
   mode?: GameMode;
   characterIndex?: number;
   trackIndex?: number;
+  vehicle?: VehicleConfig;
+  engineClass?: EngineClass;
 }
 
 const BEST_TIMES_KEY = 'apexkart_best_times_v1';
+
+const BODY_STYLES: { id: VehicleBodyStyle; label: string }[] = [
+  { id: 'kart', label: 'Kart Bilanciato' },
+  { id: 'bike', label: 'Moto Agile' },
+  { id: 'quad', label: 'Quad Pesante' },
+];
+
+const WHEEL_STYLES: { id: WheelStyle; label: string }[] = [
+  { id: 'standard', label: 'Standard' },
+  { id: 'slick', label: 'Slick Oro' },
+  { id: 'monster', label: 'Monster' },
+];
+
+const GLIDER_COLORS: { hex: number; label: string }[] = [
+  { hex: 0x38bdf8, label: 'Ciano' },
+  { hex: 0xfacc15, label: 'Oro' },
+  { hex: 0xe879f9, label: 'Fucsia' },
+  { hex: 0x22c55e, label: 'Lime' },
+];
+
+const CC_OPTIONS: EngineClass[] = [100, 150, 200];
 
 export function getBestTime(trackId: string): number | null {
   try {
@@ -72,9 +93,18 @@ export class Menus {
   public selectedMode: GameMode = 'gp';
   public selectedChar = 0;
   public selectedTrack = 0;
+  public selectedBody = 0;
+  public selectedWheels = 0;
+  public selectedGlider = 0;
+  public selectedCC = 1; // default 150cc
+
+  public onPreviewChange: ((charIdx: number, vehicle: VehicleConfig) => void) | null = null;
+
   private cursor = 0;
+  private garageRow = 0; // 0=char, 1=body, 2=wheels, 3=glider, 4=cc
   private gpRaceIndex = 0;
   private standings: StandingRow[] = [];
+  private isSinglePostRace = false;
   private ttResult: { time: number; best: number | null; isRecord: boolean; trackName: string } | null = null;
   private pendingClickAction: MenuAction | null = null;
   private lastGamepadConnected = false;
@@ -86,16 +116,39 @@ export class Menus {
     this.render();
   }
 
+  public getVehicleConfig(): VehicleConfig {
+    return {
+      bodyStyle: BODY_STYLES[this.selectedBody].id,
+      wheelStyle: WHEEL_STYLES[this.selectedWheels].id,
+      gliderColor: GLIDER_COLORS[this.selectedGlider].hex,
+    };
+  }
+
+  public getEngineClass(): EngineClass {
+    return CC_OPTIONS[this.selectedCC];
+  }
+
+  private notifyPreview(): void {
+    if (this.onPreviewChange) {
+      this.onPreviewChange(this.selectedChar, this.getVehicleConfig());
+    }
+  }
+
   public show(screen: MenuScreen): void {
     this.screen = screen;
     this.cursor = 0;
+    this.garageRow = 0;
     this.root.classList.toggle('hidden', screen === 'none');
+    const isSplit = screen === 'character' || screen === 'gp_standings' || screen === 'podium';
+    this.root.classList.toggle('side-right', isSplit);
+    if (screen === 'character') this.notifyPreview();
     if (screen !== 'none') this.render();
   }
 
-  public showGpResults(standings: StandingRow[], gpRaceIndex: number, isFinalPodium: boolean): void {
+  public showGpResults(standings: StandingRow[], gpRaceIndex: number, isFinalPodium: boolean, isSingle = false): void {
     this.standings = standings;
     this.gpRaceIndex = gpRaceIndex;
+    this.isSinglePostRace = isSingle;
     this.show(isFinalPodium ? 'podium' : 'gp_standings');
   }
 
@@ -130,14 +183,30 @@ export class Menus {
     }
 
     if (this.screen === 'character') {
-      const count = CHARACTERS.length;
-      if (input.menuLeft || input.menuUp) { this.selectedChar = (this.selectedChar + count - 1) % count; this.render(); }
-      if (input.menuRight || input.menuDown) { this.selectedChar = (this.selectedChar + 1) % count; this.render(); }
+      if (input.menuUp) { this.garageRow = (this.garageRow + 4) % 5; this.render(); }
+      if (input.menuDown) { this.garageRow = (this.garageRow + 1) % 5; this.render(); }
+      const dir = input.menuRight ? 1 : input.menuLeft ? -1 : 0;
+      if (dir !== 0) {
+        if (this.garageRow === 0) this.selectedChar = (this.selectedChar + dir + CHARACTERS.length) % CHARACTERS.length;
+        else if (this.garageRow === 1) this.selectedBody = (this.selectedBody + dir + BODY_STYLES.length) % BODY_STYLES.length;
+        else if (this.garageRow === 2) this.selectedWheels = (this.selectedWheels + dir + WHEEL_STYLES.length) % WHEEL_STYLES.length;
+        else if (this.garageRow === 3) this.selectedGlider = (this.selectedGlider + dir + GLIDER_COLORS.length) % GLIDER_COLORS.length;
+        else if (this.garageRow === 4) this.selectedCC = (this.selectedCC + dir + CC_OPTIONS.length) % CC_OPTIONS.length;
+        this.notifyPreview();
+        this.render();
+      }
       if (input.menuBack) { this.show('main'); return null; }
       if (input.menuConfirm) {
         if (this.selectedMode === 'gp') {
           this.show('none');
-          return { type: 'start_race', mode: 'gp', characterIndex: this.selectedChar, trackIndex: 0 };
+          return {
+            type: 'start_race',
+            mode: 'gp',
+            characterIndex: this.selectedChar,
+            trackIndex: 0,
+            vehicle: this.getVehicleConfig(),
+            engineClass: this.getEngineClass(),
+          };
         }
         this.show('track');
       }
@@ -156,6 +225,8 @@ export class Menus {
           mode: this.selectedMode,
           characterIndex: this.selectedChar,
           trackIndex: this.selectedTrack,
+          vehicle: this.getVehicleConfig(),
+          engineClass: this.getEngineClass(),
         };
       }
       return null;
@@ -176,7 +247,10 @@ export class Menus {
     }
 
     if (this.screen === 'gp_standings') {
-      if (input.menuConfirm) { this.show('none'); return { type: 'next_gp_race' }; }
+      if (input.menuConfirm) {
+        this.show('none');
+        return { type: this.isSinglePostRace ? 'restart' : 'next_gp_race' };
+      }
       if (input.menuBack) { this.show('main'); return { type: 'to_main' }; }
       return null;
     }
@@ -209,15 +283,15 @@ export class Menus {
     let body = '';
     if (this.screen === 'main') {
       const modes = [
-        { title: 'GRAN PREMIO — COPPA APEX', desc: '4 gare consecutive (3 giri) · 6 piloti · Classifica a punti e Podio' },
-        { title: 'CORSA SINGOLA', desc: 'Scegli pilota e circuito contro 5 avversari CPU' },
+        { title: 'GRAN PREMIO — COPPA APEX', desc: '4 gare consecutive (3 giri) · 6 piloti · Classifica a punti e Podio 3D' },
+        { title: 'CORSA SINGOLA', desc: 'Scegli pilota, veicolo, cilindrata e circuito contro 5 CPU' },
         { title: 'PROVA A TEMPO (TIME TRIAL)', desc: 'Da solo in pista · 3 Nitro Cell · Salva i tuoi record' },
       ];
       body = `
         <div class="menu-card main-card">
           <div class="menu-top-bar">${this.badgeHtml()}<span class="menu-nav-tip">D-Pad/Stick · A Conferma · B Indietro</span></div>
           <h1 class="game-title">TURBO APEX KART</h1>
-          <p class="game-sub">Arcade Kart Racing 3D</p>
+          <p class="game-sub">Arcade Kart Racing 3D · MK8 Edition</p>
           <div class="menu-list">
             ${modes
               .map(
@@ -232,21 +306,33 @@ export class Menus {
         </div>`;
     } else if (this.screen === 'character') {
       const ch = CHARACTERS[this.selectedChar];
+      const rows = [
+        { label: 'PILOTA', val: `${ch.name} (${ch.weightClass})` },
+        { label: 'VEICOLO', val: BODY_STYLES[this.selectedBody].label },
+        { label: 'RUOTE', val: WHEEL_STYLES[this.selectedWheels].label },
+        { label: 'DELTAPLANO', val: GLIDER_COLORS[this.selectedGlider].label },
+        { label: 'CILINDRATA', val: `${CC_OPTIONS[this.selectedCC]}cc` },
+      ];
       body = `
-        <div class="menu-card wide-card">
-          <div class="menu-top-bar">${this.badgeHtml()}<span class="menu-nav-tip">◀ ▶ Cambia Pilota · A Conferma · B Indietro</span></div>
-          <h2>SCEGLI PILOTA</h2>
-          <div class="char-grid">
-            ${CHARACTERS.map(
-              (c, i) => `
-              <button class="char-tile ${this.selectedChar === i ? 'selected' : ''}" data-char="${i}">
-                <span class="char-swatch" style="background:${c.dotColor}"></span>
-                <span class="char-name">${c.name}</span>
-                <span class="char-class">${c.weightClass}</span>
-              </button>`,
-            ).join('')}
+        <div class="menu-card garage-card">
+          <div class="menu-top-bar">${this.badgeHtml()}<span class="menu-nav-tip">▲▼ Riga · ◀▶ Cambia · A Avvia</span></div>
+          <h2>GARAGE 3D</h2>
+          <div class="garage-rows">
+            ${rows
+              .map(
+                (r, idx) => `
+              <div class="garage-row ${this.garageRow === idx ? 'selected' : ''}" data-grow="${idx}">
+                <span class="grow-label">${r.label}</span>
+                <div class="grow-ctrl">
+                  <button class="grow-arrow" data-gstep="${idx}:-1">◀</button>
+                  <span class="grow-val">${r.val}</span>
+                  <button class="grow-arrow" data-gstep="${idx}:1">▶</button>
+                </div>
+              </div>`,
+              )
+              .join('')}
           </div>
-          <div class="char-detail">
+          <div class="char-detail compact">
             <div class="char-stats">
               ${statBar('VEL', ch.stats.vel)}
               ${statBar('ACC', ch.stats.acc)}
@@ -255,9 +341,9 @@ export class Menus {
               ${statBar('MTB', ch.stats.mtb)}
             </div>
             <div class="char-perk">
-              <div class="perk-title">PERK: ${ch.perkName}</div>
+              <div class="perk-title">${ch.perkName}</div>
               <div class="perk-desc">${ch.perkDesc}</div>
-              <button class="confirm-cta" data-confirm="1">CONFERMA ${ch.name.toUpperCase()} ▶</button>
+              <button class="confirm-cta" data-confirm="1">CONFERMA ▶ (A)</button>
             </div>
           </div>
         </div>`;
@@ -267,7 +353,7 @@ export class Menus {
       body = `
         <div class="menu-card wide-card">
           <div class="menu-top-bar">${this.badgeHtml()}<span class="menu-nav-tip">◀ ▶ Cambia Pista · A Avvia · B Indietro</span></div>
-          <h2>SCEGLI CIRCUITO</h2>
+          <h2>SCEGLI CIRCUITO (${this.getEngineClass()}cc)</h2>
           <div class="track-grid">
             ${TRACKS.map(
               (t, i) => `
@@ -302,33 +388,54 @@ export class Menus {
         </div>`;
     } else if (this.screen === 'gp_standings' || this.screen === 'podium') {
       const isPodium = this.screen === 'podium';
-      const sorted = [...this.standings].sort((a, b) => b.totalPoints - a.totalPoints);
-      const top3 = sorted.slice(0, 3);
-      const podiumHtml = isPodium
-        ? `<div class="podium-row">
-            <div class="podium-step p2"><span>2°</span><strong>${top3[1]?.character.name ?? ''}</strong><small>${top3[1]?.totalPoints ?? 0} pt</small></div>
-            <div class="podium-step p1"><span>🏆 1°</span><strong>${top3[0]?.character.name ?? ''}</strong><small>${top3[0]?.totalPoints ?? 0} pt</small></div>
-            <div class="podium-step p3"><span>3°</span><strong>${top3[2]?.character.name ?? ''}</strong><small>${top3[2]?.totalPoints ?? 0} pt</small></div>
-          </div>`
+      const sorted = [...this.standings].sort((a, b) =>
+        this.isSinglePostRace ? a.lastRank - b.lastRank : b.totalPoints - a.totalPoints,
+      );
+      const playerRow = sorted.find((r) => r.isPlayer);
+      const playerPts = playerRow?.totalPoints ?? 0;
+      const stars = playerPts >= 54 ? 3 : playerPts >= 42 ? 2 : playerPts >= 28 ? 1 : 0;
+      const starsHtml = isPodium
+        ? `<div class="star-rating">${'★'.repeat(stars)}${'☆'.repeat(3 - stars)}</div>`
         : '';
+
+      const title = isPodium
+        ? '🏆 PODIO COPPA APEX'
+        : this.isSinglePostRace
+          ? 'RISULTATI GARA'
+          : `CLASSIFICA GARA ${this.gpRaceIndex + 1}/4`;
+
       body = `
-        <div class="menu-card wide-card">
-          <h2>${isPodium ? 'PODIO FINALE — COPPA APEX' : `CLASSIFICA DOPO GARA ${this.gpRaceIndex + 1}/4`}</h2>
-          ${podiumHtml}
+        <div class="menu-card side-drawer">
+          <h2>${title}</h2>
+          ${starsHtml}
           <div class="finish-list">
             ${sorted
-              .map(
-                (r, idx) => `
-              <div class="finish-row ${r.isPlayer ? 'me' : ''}">
-                <span>${idx + 1}°</span>
-                <span class="dot" style="background:${r.character.dotColor}"></span>
-                <span class="name">${r.character.name}${r.isPlayer ? ' (TU)' : ''}</span>
-                <span class="mono">+${r.lastPoints} pt &nbsp;|&nbsp; <strong>${r.totalPoints} pt</strong></span>
-              </div>`,
-              )
+              .map((r, idx) => {
+                const newPos = idx + 1;
+                const diff = r.prevRank - newPos;
+                const arrow =
+                  !this.isSinglePostRace && diff > 0
+                    ? '<span class="arrow-up">▲</span>'
+                    : !this.isSinglePostRace && diff < 0
+                      ? '<span class="arrow-down">▼</span>'
+                      : '';
+                const ptsCol = this.isSinglePostRace
+                  ? fmtTime(r.finishTime)
+                  : `<span class="pts-gain">+${r.lastPoints}</span> <strong>${r.totalPoints} pt</strong> ${arrow}`;
+                return `
+                  <div class="finish-row slide-in ${r.isPlayer ? 'me' : ''}" style="animation-delay:${idx * 0.08}s">
+                    <span>${newPos}°</span>
+                    <span class="dot" style="background:${r.character.dotColor}"></span>
+                    <span class="name">${r.character.name}${r.isPlayer ? ' (TU)' : ''}</span>
+                    <span class="mono">${ptsCol}</span>
+                  </div>`;
+              })
               .join('')}
           </div>
-          <button class="confirm-cta" data-gp-next="1">${isPodium ? 'TORNA AL MENU (A)' : 'PROSSIMA GARA ▶ (A)'}</button>
+          <button class="confirm-cta" data-gp-next="1">
+            ${isPodium ? 'TORNA AL MENU (A)' : this.isSinglePostRace ? 'RIGIOCA (A)' : 'PROSSIMA GARA ▶ (A)'}
+          </button>
+          ${!isPodium ? '<button class="menu-btn compact-back" data-tt-menu="1"><div class="btn-title">MENU PRINCIPALE (B)</div></button>' : ''}
         </div>`;
     } else if (this.screen === 'tt_finish' && this.ttResult) {
       const r = this.ttResult;
@@ -356,9 +463,18 @@ export class Menus {
         this.show('character');
       });
     });
-    this.root.querySelectorAll('[data-char]').forEach((el) => {
+    this.root.querySelectorAll('[data-gstep]').forEach((el) => {
       el.addEventListener('click', () => {
-        this.selectedChar = Number((el as HTMLElement).dataset.char);
+        const [rStr, dStr] = ((el as HTMLElement).dataset.gstep ?? '0:1').split(':');
+        const row = Number(rStr);
+        const dir = Number(dStr);
+        this.garageRow = row;
+        if (row === 0) this.selectedChar = (this.selectedChar + dir + CHARACTERS.length) % CHARACTERS.length;
+        else if (row === 1) this.selectedBody = (this.selectedBody + dir + BODY_STYLES.length) % BODY_STYLES.length;
+        else if (row === 2) this.selectedWheels = (this.selectedWheels + dir + WHEEL_STYLES.length) % WHEEL_STYLES.length;
+        else if (row === 3) this.selectedGlider = (this.selectedGlider + dir + GLIDER_COLORS.length) % GLIDER_COLORS.length;
+        else if (row === 4) this.selectedCC = (this.selectedCC + dir + CC_OPTIONS.length) % CC_OPTIONS.length;
+        this.notifyPreview();
         this.render();
       });
     });
@@ -378,6 +494,8 @@ export class Menus {
           mode: this.selectedMode,
           characterIndex: this.selectedChar,
           trackIndex: this.selectedMode === 'gp' ? 0 : this.selectedTrack,
+          vehicle: this.getVehicleConfig(),
+          engineClass: this.getEngineClass(),
         };
       }
     });
@@ -391,7 +509,9 @@ export class Menus {
     this.root.querySelector('[data-gp-next]')?.addEventListener('click', () => {
       const isPodium = this.screen === 'podium';
       this.show(isPodium ? 'main' : 'none');
-      this.pendingClickAction = { type: isPodium ? 'to_main' : 'next_gp_race' };
+      this.pendingClickAction = {
+        type: isPodium ? 'to_main' : this.isSinglePostRace ? 'restart' : 'next_gp_race',
+      };
     });
     this.root.querySelector('[data-tt-retry]')?.addEventListener('click', () => {
       this.show('none');
