@@ -1,0 +1,209 @@
+import * as THREE from 'three';
+import type { KartState } from '../game/KartPhysics';
+import type { TrackTheme } from '../data/tracks';
+
+interface Particle {
+  mesh: THREE.Mesh;
+  vel: THREE.Vector3;
+  life: number;
+  maxLife: number;
+}
+
+const BASE_FOV = 65;
+const BOOST_FOV = 77;
+const PARTICLE_POOL_SIZE = 72;
+
+export class SceneManager {
+  public readonly scene: THREE.Scene;
+  public readonly camera: THREE.PerspectiveCamera;
+  public readonly renderer: THREE.WebGLRenderer;
+
+  private readonly particles: Particle[] = [];
+  private particleCursor = 0;
+  private readonly camPos = new THREE.Vector3(0, 6, 12);
+  private readonly camLook = new THREE.Vector3(0, 1.5, 0);
+  private initializedCamera = false;
+
+  constructor(container: HTMLElement, theme: TrackTheme) {
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color(theme.skyColor);
+    this.scene.fog = new THREE.Fog(theme.fogColor, 130, 520);
+
+    this.camera = new THREE.PerspectiveCamera(
+      BASE_FOV,
+      container.clientWidth / Math.max(1, container.clientHeight),
+      0.2,
+      800,
+    );
+
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.setSize(container.clientWidth, container.clientHeight);
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    container.appendChild(this.renderer.domElement);
+
+    // Lighting
+    const hemi = new THREE.HemisphereLight(theme.ambientColor, 0x3b5c3b, 0.85);
+    this.scene.add(hemi);
+
+    const sun = new THREE.DirectionalLight(theme.sunColor, 1.15);
+    sun.position.set(120, 180, 90);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(1024, 1024);
+    sun.shadow.camera.near = 20;
+    sun.shadow.camera.far = 520;
+    const d = 220;
+    sun.shadow.camera.left = -d;
+    sun.shadow.camera.right = d;
+    sun.shadow.camera.top = d;
+    sun.shadow.camera.bottom = -d;
+    this.scene.add(sun);
+
+    this.initParticlePool();
+    window.addEventListener('resize', this.onResize);
+  }
+
+  private initParticlePool(): void {
+    const geo = new THREE.BoxGeometry(0.24, 0.24, 0.24);
+    for (let i = 0; i < PARTICLE_POOL_SIZE; i++) {
+      const mat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.visible = false;
+      this.scene.add(mesh);
+      this.particles.push({ mesh, vel: new THREE.Vector3(), life: 0, maxLife: 0.3 });
+    }
+  }
+
+  private spawnParticle(pos: THREE.Vector3, vel: THREE.Vector3, colorHex: number, maxLife: number, scale = 1): void {
+    const p = this.particles[this.particleCursor];
+    this.particleCursor = (this.particleCursor + 1) % PARTICLE_POOL_SIZE;
+    p.mesh.position.copy(pos);
+    p.mesh.scale.setScalar(scale);
+    (p.mesh.material as THREE.MeshBasicMaterial).color.setHex(colorHex);
+    p.mesh.visible = true;
+    p.vel.copy(vel);
+    p.life = maxLife;
+    p.maxLife = maxLife;
+  }
+
+  public updateEffects(state: KartState, dt: number): void {
+    // Emit drift sparks under rear wheels
+    if (state.driftDir !== 0 && state.respawnTimer <= 0) {
+      const sparkColors = [0xe2e8f0, 0x38bdf8, 0xf97316, 0xc084fc];
+      const color = sparkColors[state.driftLevel];
+      const sin = Math.sin(state.yaw);
+      const cos = Math.cos(state.yaw);
+
+      for (const side of [-0.95, 0.95]) {
+        if (Math.random() > 0.65) continue;
+        const wx = state.position.x + cos * side + sin * 0.9;
+        const wz = state.position.z - sin * side + cos * 0.9;
+        const pos = new THREE.Vector3(wx, state.position.y + 0.18, wz);
+        const vel = new THREE.Vector3(
+          (Math.random() - 0.5) * 4 + sin * 5,
+          1.8 + Math.random() * 2.5,
+          (Math.random() - 0.5) * 4 + cos * 5,
+        );
+        this.spawnParticle(pos, vel, color, 0.26, state.driftLevel > 0 ? 1.2 : 0.75);
+      }
+    }
+
+    // Emit dark smoke during engine stall
+    if (state.stallTimer > 0 && Math.random() < 0.7) {
+      const sin = Math.sin(state.yaw);
+      const cos = Math.cos(state.yaw);
+      const pos = new THREE.Vector3(
+        state.position.x + sin * 1.4,
+        state.position.y + 0.65,
+        state.position.z + cos * 1.4,
+      );
+      const vel = new THREE.Vector3((Math.random() - 0.5) * 1.5, 2.4 + Math.random(), (Math.random() - 0.5) * 1.5);
+      this.spawnParticle(pos, vel, 0x475569, 0.55, 2.0);
+    }
+
+    // Update active particles
+    for (let i = 0; i < this.particles.length; i++) {
+      const p = this.particles[i];
+      if (p.life <= 0) continue;
+      p.life -= dt;
+      if (p.life <= 0) {
+        p.mesh.visible = false;
+        continue;
+      }
+      p.mesh.position.addScaledVector(p.vel, dt);
+      p.vel.y -= 7.5 * dt;
+      const ratio = p.life / p.maxLife;
+      p.mesh.scale.setScalar(Math.max(0.05, ratio));
+    }
+  }
+
+  public updateCamera(state: KartState, lookBack: boolean, dt: number): void {
+    const sin = Math.sin(state.yaw);
+    const cos = Math.cos(state.yaw);
+    const dirSign = lookBack ? -1 : 1;
+
+    const followDist = 8.4 + (state.boostTimer > 0 ? 1.0 : 0);
+    const followHeight = 3.8;
+
+    const desiredPos = new THREE.Vector3(
+      state.position.x + sin * followDist * dirSign,
+      state.position.y + followHeight,
+      state.position.z + cos * followDist * dirSign,
+    );
+
+    const desiredLook = new THREE.Vector3(
+      state.position.x - sin * 6.0 * dirSign,
+      state.position.y + 1.45,
+      state.position.z - cos * 6.0 * dirSign,
+    );
+
+    if (!this.initializedCamera || lookBack) {
+      this.camPos.copy(desiredPos);
+      this.camLook.copy(desiredLook);
+      this.initializedCamera = true;
+    } else {
+      const alpha = 1 - Math.exp(-8.5 * dt);
+      this.camPos.lerp(desiredPos, alpha);
+      this.camLook.lerp(desiredLook, 1 - Math.exp(-12 * dt));
+    }
+
+    // Apply subtle camera shake on off-road / wall hit / stall
+    if (state.cameraShake > 0.01) {
+      const amp = state.cameraShake * 0.28;
+      this.camera.position.set(
+        this.camPos.x + (Math.random() - 0.5) * amp,
+        this.camPos.y + (Math.random() - 0.5) * amp,
+        this.camPos.z + (Math.random() - 0.5) * amp,
+      );
+    } else {
+      this.camera.position.copy(this.camPos);
+    }
+
+    this.camera.lookAt(this.camLook);
+
+    // Dynamic FOV during boost
+    const targetFov = state.boostTimer > 0 ? BOOST_FOV : BASE_FOV;
+    if (Math.abs(this.camera.fov - targetFov) > 0.05) {
+      this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, targetFov, 1 - Math.exp(-7 * dt));
+      this.camera.updateProjectionMatrix();
+    }
+  }
+
+  public render(): void {
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  private onResize = (): void => {
+    const w = window.innerWidth;
+    const h = Math.max(1, window.innerHeight);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(w, h);
+  };
+
+  public dispose(): void {
+    window.removeEventListener('resize', this.onResize);
+    this.renderer.dispose();
+  }
+}
