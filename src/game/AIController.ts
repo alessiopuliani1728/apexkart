@@ -5,6 +5,7 @@ import type { TrackMath } from './TrackMath';
 
 const NEUTRAL_INPUT: InputState = {
   steer: 0,
+  pitch: 0,
   accelerate: 0,
   brake: 0,
   driftHeld: false,

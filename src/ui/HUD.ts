@@ -26,12 +26,15 @@ export class HUD {
   private readonly itemNameEl: HTMLDivElement;
   private readonly itemChargesEl: HTMLSpanElement;
   private readonly threatEl: HTMLDivElement;
+  private readonly threatLabelEl: HTMLSpanElement;
   private readonly empFlashEl: HTMLDivElement;
   private readonly badgeEl: HTMLDivElement;
   private readonly badgeTextEl: HTMLSpanElement;
   private readonly lapEl: HTMLSpanElement;
   private readonly timeEl: HTMLSpanElement;
+  private readonly coinPillEl: HTMLDivElement;
   private readonly coinsEl: HTMLSpanElement;
+  private readonly rankBadgeEl: HTMLDivElement;
   private readonly rankEl: HTMLSpanElement;
   private readonly speedEl: HTMLSpanElement;
   private readonly statusEl: HTMLDivElement;
@@ -45,6 +48,7 @@ export class HUD {
   private readonly mapCanvas: HTMLCanvasElement;
   private readonly mapCtx: CanvasRenderingContext2D;
   private mapBounds: MapBounds;
+  private lastRank = -1;
 
   constructor(parent: HTMLElement, trackMath: TrackMath) {
     this.root = document.createElement('div');
@@ -52,9 +56,14 @@ export class HUD {
     this.root.innerHTML = `
       <div class="slipstream-lines" data-role="slip-lines"></div>
       <div class="emp-flash" data-role="emp-flash"></div>
+
+      <!-- Top-Left: MK8 Dual Circular Item Slots (Reserve + Active) -->
       <div class="hud-top-left">
-        <div class="item-wrap">
-          <div class="item-box" data-role="item-box">
+        <div class="mk8-item-cluster">
+          <div class="item-circle reserve" title="Slot Riserva (Sprint 2)">
+            <span class="item-icon-sm">·</span>
+          </div>
+          <div class="item-circle active" data-role="item-box">
             <span class="item-icon" data-role="item-icon">—</span>
             <span class="item-charges" data-role="item-charges"></span>
           </div>
@@ -66,23 +75,26 @@ export class HUD {
         </div>
       </div>
 
+      <!-- Top-Right: Compact Race Timer -->
       <div class="hud-top-right">
-        <div class="hud-stat">
-          <span class="hud-label">GIRO</span>
-          <span class="hud-val" data-role="lap">1/3</span>
-        </div>
         <div class="hud-stat">
           <span class="hud-label">TEMPO</span>
           <span class="hud-val mono" data-role="time">00:00.00</span>
         </div>
-        <div class="hud-stat coin-stat">
-          <span class="coin-icon">●</span>
-          <span class="hud-val" data-role="coins">0/10</span>
-        </div>
+      </div>
+
+      <!-- Right-Center: MK8 Vertical Semi-Transparent Minimap -->
+      <div class="minimap-wrap vertical">
+        <canvas width="118" height="196" data-role="minimap"></canvas>
       </div>
 
       <div class="wrong-way" data-role="wrong-way">▲ CONTROMANO ▲</div>
-      <div class="threat-alert" data-role="threat">⚠ IN ARRIVO!</div>
+
+      <!-- Bottom-Center: Circular Red Threat Alert with Directional Arrow -->
+      <div class="threat-circle" data-role="threat">
+        <span class="threat-ico" data-role="threat-label">!</span>
+        <span class="threat-arrow">▼</span>
+      </div>
 
       <div class="center-banner" data-role="banner">
         <div data-role="banner-main">3</div>
@@ -92,24 +104,33 @@ export class HUD {
       <div class="finish-panel" data-role="finish-panel">
         <h2>ARRIVO!</h2>
         <div class="finish-list" data-role="finish-list"></div>
-        <div class="finish-hint">Premi <strong>R</strong> o <strong>Start</strong> per una nuova gara</div>
+        <div class="finish-hint">Premi <strong>A / R</strong> per rigiocare · <strong>B / Esc</strong> Menu</div>
       </div>
 
-      <div class="minimap-wrap">
-        <canvas width="176" height="176" data-role="minimap"></canvas>
-      </div>
-
-      <div class="hud-bottom-right">
-        <div class="rank-badge">
-          <span class="rank-num" data-role="rank">1°</span>
-          <span class="rank-total">/ 6</span>
+      <!-- Bottom-Left: MK8 Coins (00-10, gold at 10) + Checkered Flag Laps (1/3) -->
+      <div class="hud-bottom-left">
+        <div class="mk8-pill coin-pill" data-role="coin-pill">
+          <span class="coin-icon">●</span>
+          <span class="mk8-num mono" data-role="coins">00</span>
         </div>
+        <div class="mk8-pill lap-pill">
+          <span class="flag-icon">⚑</span>
+          <span class="mk8-num mono" data-role="lap">1/3</span>
+        </div>
+      </div>
+
+      <!-- Bottom-Right: Large Stylized Position (with Pop) + Compact Speedometer -->
+      <div class="hud-bottom-right">
         <div class="speed-panel compact">
           <div>
             <span class="speed-value" data-role="speed">0</span>
             <span class="speed-unit">KM/H</span>
           </div>
           <div class="status-tag" data-role="status"></div>
+        </div>
+        <div class="rank-badge mk8-rank" data-role="rank-badge">
+          <span class="rank-num" data-role="rank">1°</span>
+          <span class="rank-total">/ 6</span>
         </div>
       </div>
     `;
@@ -120,12 +141,15 @@ export class HUD {
     this.itemNameEl = this.root.querySelector('[data-role="item-name"]') as HTMLDivElement;
     this.itemChargesEl = this.root.querySelector('[data-role="item-charges"]') as HTMLSpanElement;
     this.threatEl = this.root.querySelector('[data-role="threat"]') as HTMLDivElement;
+    this.threatLabelEl = this.root.querySelector('[data-role="threat-label"]') as HTMLSpanElement;
     this.empFlashEl = this.root.querySelector('[data-role="emp-flash"]') as HTMLDivElement;
     this.badgeEl = this.root.querySelector('[data-role="badge"]') as HTMLDivElement;
     this.badgeTextEl = this.root.querySelector('[data-role="badge-text"]') as HTMLSpanElement;
     this.lapEl = this.root.querySelector('[data-role="lap"]') as HTMLSpanElement;
     this.timeEl = this.root.querySelector('[data-role="time"]') as HTMLSpanElement;
+    this.coinPillEl = this.root.querySelector('[data-role="coin-pill"]') as HTMLDivElement;
     this.coinsEl = this.root.querySelector('[data-role="coins"]') as HTMLSpanElement;
+    this.rankBadgeEl = this.root.querySelector('[data-role="rank-badge"]') as HTMLDivElement;
     this.rankEl = this.root.querySelector('[data-role="rank"]') as HTMLSpanElement;
     this.speedEl = this.root.querySelector('[data-role="speed"]') as HTMLSpanElement;
     this.statusEl = this.root.querySelector('[data-role="status"]') as HTMLDivElement;
@@ -152,7 +176,7 @@ export class HUD {
       if (s.position.z < minZ) minZ = s.position.z;
       if (s.position.z > maxZ) maxZ = s.position.z;
     }
-    const pad = 18;
+    const pad = 14;
     const w = this.mapCanvas.width - pad * 2;
     const h = this.mapCanvas.height - pad * 2;
     const spanX = Math.max(1, maxX - minX);
@@ -173,6 +197,7 @@ export class HUD {
 
   public setTrack(trackMath: TrackMath): void {
     this.mapBounds = this.computeMapBounds(trackMath);
+    this.lastRank = -1;
   }
 
   public update(
@@ -193,13 +218,22 @@ export class HUD {
 
     this.lapEl.textContent = `${Math.min(player.lap, race.totalLaps)}/${race.totalLaps}`;
     this.timeEl.textContent = formatTime(player.finished ? player.finishTime : race.raceTime);
-    this.coinsEl.textContent = `${st.coins}/10`;
-    this.rankEl.textContent = `${player.rank}°`;
+    this.coinsEl.textContent = String(st.coins).padStart(2, '0');
+    this.coinPillEl.classList.toggle('max-coins', st.coins >= 10);
+
+    // Stylized position with pop animation on rank change
+    if (player.rank !== this.lastRank) {
+      this.lastRank = player.rank;
+      this.rankEl.textContent = `${player.rank}°`;
+      this.rankBadgeEl.classList.remove('pop');
+      void this.rankBadgeEl.offsetWidth;
+      this.rankBadgeEl.classList.add('pop');
+    }
     const rankTotalEl = this.root.querySelector('.rank-total');
     if (rankTotalEl) rankTotalEl.textContent = `/ ${race.racers.length}`;
     this.speedEl.textContent = String(Math.round(Math.abs(st.speed) * 3.6));
 
-    // Item Box (roulette / held item / shield / charges)
+    // MK8 Circular Item Box
     const slot = items.slots.get(player.id);
     if (slot && slot.rouletteTimer > 0) {
       const def = ITEMS[slot.rouletteDisplay];
@@ -216,32 +250,30 @@ export class HUD {
       this.itemIconEl.textContent = def.shortLabel;
       this.itemIconEl.style.color = def.color;
       this.itemChargesEl.textContent = slot.charges > 1 ? `x${slot.charges}` : '';
-      this.itemNameEl.textContent = slot.shieldActive ? `SCUDO (${def.name})` : def.name;
+      this.itemNameEl.textContent = slot.shieldActive ? `SCUDO` : def.name;
     } else {
       this.itemBoxEl.classList.remove('spinning');
-      this.itemBoxEl.style.borderColor = 'rgba(255, 255, 255, 0.28)';
+      this.itemBoxEl.style.borderColor = 'rgba(255, 255, 255, 0.32)';
       this.itemIconEl.textContent = '—';
       this.itemIconEl.style.color = 'rgba(255, 255, 255, 0.35)';
       this.itemChargesEl.textContent = '';
       this.itemNameEl.textContent = '';
     }
 
-    // Incoming Homing Seeker / Apex Drone warning triangle
+    // Circular red threat alert with downward arrow
     const hasThreat = items.incomingThreat !== 'none';
     this.threatEl.classList.toggle('visible', hasThreat);
     if (hasThreat) {
-      this.threatEl.textContent =
-        items.incomingThreat === 'drone' ? '⚠ APEX DRONE IN ARRIVO! ⚠' : '⚠ SEEKER IN ARRIVO! ⚠';
+      this.threatLabelEl.textContent = items.incomingThreat === 'drone' ? '✈' : '◎';
     }
 
     // EMP flash
     this.empFlashEl.style.opacity = items.empFlashTimer > 0 ? String(items.empFlashTimer * 1.6) : '0';
 
-    // Slipstream / Boost air lines
-    const airIntensity = st.boostTimer > 0 || st.starTimer > 0 ? 0.85 : st.slipstreamProgress;
-    this.slipLinesEl.style.opacity = airIntensity > 0.08 ? String(airIntensity * 0.75) : '0';
+    // Radial speed lines around screen edges during boost / slipstream
+    const airIntensity = st.boostTimer > 0 || st.starTimer > 0 ? 1.0 : st.slipstreamProgress;
+    this.slipLinesEl.style.opacity = airIntensity > 0.08 ? String(airIntensity * 0.85) : '0';
 
-    // Wrong-way indicator
     this.wrongWayEl.classList.toggle('visible', player.wrongWay);
 
     // Status tag
@@ -260,8 +292,11 @@ export class HUD {
     } else if (st.stallTimer > 0) {
       this.statusEl.textContent = 'STALLO!';
       this.statusEl.style.color = '#ef4444';
+    } else if (st.gliding) {
+      this.statusEl.textContent = st.trickPerformed ? 'PLANATA + TRICK!' : 'DELTAPLANO';
+      this.statusEl.style.color = '#38bdf8';
     } else if (st.airborneFromRamp) {
-      this.statusEl.textContent = st.trickPerformed ? 'TRICK OK!' : 'PREMI HOP!';
+      this.statusEl.textContent = st.trickPerformed ? 'TRICK OK!' : 'PREMI A!';
       this.statusEl.style.color = st.trickPerformed ? '#facc15' : '#38bdf8';
     } else if (st.boostTimer > 0) {
       const label =
@@ -281,13 +316,13 @@ export class HUD {
                       ? 'SUPER MINI-TURBO!'
                       : 'MINI-TURBO!';
       this.statusEl.textContent = label;
-      this.statusEl.style.color = st.boostKind === 'mini3' ? '#c084fc' : '#38bdf8';
+      this.statusEl.style.color = st.boostKind === 'mini3' ? '#e879f9' : '#38bdf8';
     } else if (st.slipstreamProgress > 0.1) {
       this.statusEl.textContent = `SCIA ${Math.round(st.slipstreamProgress * 100)}%`;
       this.statusEl.style.color = '#7dd3fc';
     } else if (st.driftDir !== 0) {
       const labels = ['DRIFT...', 'DRIFT BLU', 'DRIFT ARANCIO', 'DRIFT VIOLA'];
-      const colors = ['#e2e8f0', '#38bdf8', '#fb923c', '#c084fc'];
+      const colors = ['#e2e8f0', '#38bdf8', '#fb923c', '#e879f9'];
       this.statusEl.textContent = labels[st.driftLevel];
       this.statusEl.style.color = colors[st.driftLevel];
     } else if (st.surface === 'offroad') {
@@ -297,7 +332,6 @@ export class HUD {
       this.statusEl.textContent = '';
     }
 
-    // Center banner
     if (bannerText) {
       this.bannerEl.classList.add('visible');
       this.bannerMainEl.textContent = bannerText;
@@ -307,7 +341,6 @@ export class HUD {
       this.bannerEl.classList.remove('visible');
     }
 
-    // Finish panel (only shown for Single Race)
     if (player.finished && !hideFinishPanel) {
       this.finishPanelEl.classList.add('visible');
       const sorted = [...race.racers].sort((a, b) => a.rank - b.rank);
@@ -337,7 +370,6 @@ export class HUD {
     const toX = (x: number) => offsetX + (x - minX) * scale;
     const toY = (z: number) => offsetY + (z - minZ) * scale;
 
-    // Track outline
     ctx.beginPath();
     for (let i = 0; i < tm.samples.length; i += 2) {
       const p = tm.samples[i].position;
@@ -345,29 +377,27 @@ export class HUD {
       else ctx.lineTo(toX(p.x), toY(p.z));
     }
     ctx.closePath();
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.55)';
     ctx.lineWidth = 8;
     ctx.stroke();
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
-    ctx.lineWidth = 3;
+    ctx.lineWidth = 3.2;
     ctx.stroke();
 
-    // Start line marker
     const s0 = tm.samples[0].position;
     ctx.fillStyle = '#facc15';
     ctx.fillRect(toX(s0.x) - 4, toY(s0.z) - 4, 8, 8);
 
-    // Draw CPU dots first, then player highlighted on top
     const ordered = [...racers].sort((a, b) => Number(a.isPlayer) - Number(b.isPlayer));
     for (const r of ordered) {
       const p = r.physics.state.position;
       const x = toX(p.x);
       const y = toY(p.z);
       ctx.beginPath();
-      ctx.arc(x, y, r.isPlayer ? 6 : 4.2, 0, Math.PI * 2);
+      ctx.arc(x, y, r.isPlayer ? 6.2 : 4.2, 0, Math.PI * 2);
       ctx.fillStyle = r.character.dotColor;
       ctx.fill();
-      ctx.lineWidth = r.isPlayer ? 2.4 : 1.2;
+      ctx.lineWidth = r.isPlayer ? 2.6 : 1.3;
       ctx.strokeStyle = r.isPlayer ? '#ffffff' : '#0f172a';
       ctx.stroke();
     }

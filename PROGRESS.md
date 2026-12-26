@@ -1,17 +1,15 @@
 # TURBO APEX KART — PROGRESS
 
-## Stato Progetto: COMPLETATO (5/5 Fasi)
-- **FASE 1** — Core Engine 60Hz, Circuito Solare, Fisica Arcade/Drift, Gamepad + Tastiera, GitHub Pages CI.
-- **FASE 2** — Roster 6 Piloti con Perk, 5 CPU con Rubber-Banding, Giri/Checkpoint, Volt-Coins, Slipstream, HUD + Minimappa 2D.
-- **FASE 3** — Sistema Oggetti Completo (8 oggetti, Item Box rotanti, roulette, scudo posteriore, lanci direzionali, alert).
-- **FASE 4** — Tutte e 4 le Piste (Solare, Canyon, Neon Docks, Skyway), Rampe Trick, Menu 100% Gamepad (GP 4 gare, Corsa Singola, Time Trial `localStorage`, Podio).
-- **Rifacimento Fisica MK8D** — Drift a 4 stadi 2-vettori (`moveYaw`/`yaw`), Hop/Drift su tasto `A` Xbox, Sottosterzo↔Sovrasterzo, camera elastica, banking/sospensioni.
-- **FASE 5** — Audio Procedurale Web Audio API (`SoundEngine.ts`), particelle boost/Hyper Star & polish finale (`npm run build` OK).
+## Stato: Base (5/5 Fasi) + MK8 Upgrade SPRINT 1 Completato
+- **Fasi 1–5 + Fisica MK8D:** Completate (`npm run build` OK).
+- **SPRINT 1 (MK8 Feeling, Deltaplano, Trick & HUD):** Completato (`npm run build` OK).
 
-## File Creati / Aggiornati in Fase 5
-- `src/audio/SoundEngine.ts` — Sintetizzatore Web Audio (motore RPM continuo + pitch Giro Finale, stridio drift + chime livelli Blu/Arancio/Viola, countdown, hop, turbo, monete, roulette, oggetti, impatti, EMP, alert proiettili in arrivo, fanfara arrivo, tasto `M` muto).
-- `src/render/SceneManager.ts` — Particelle scia turbo e arcobaleno Hyper Star.
-- `src/main.ts` — Collegamento completo eventi audio e sblocco automatico su input tastiera/mouse/gamepad.
+## Modifiche Mirate SPRINT 1
+- `src/input/InputManager.ts` — Aggiunto asse `pitch` (stick Y / D-Pad / tastiera) per discesa/portata in planata; confermato `Y`/`C` Guarda Indietro.
+- `src/data/tracks.ts`, `src/game/TrackMath.ts`, `src/game/TrackBuilder.ts`, `src/game/RaceManager.ts` — Aggiunte **Rampe Blu (Glider Pad)** animate su tutte e 4 le piste e monete sospese in arco aereo (pickup 3D).
+- `src/game/KartPhysics.ts`, `src/render/KartMesh.ts`, `src/render/SceneManager.ts` — Fisica planata deltaplano (portata/picchiata, sterzo aereo, rimbalzo ammortizzato all'atterraggio), ala deltaplano procedurale 3D, **anello arcobaleno radiale** su Trick Boost, scintille/aloni viola intenso, inclinazione telaio/pilota, camera frontale Guarda Indietro e FOV fluido.
+- `src/audio/SoundEngine.ts`, `src/main.ts` — SFX esultanza Trick (`playTrickCheer`) e apertura deltaplano (`playGliderOpen`).
+- `src/ui/HUD.ts`, `src/style.css` — Restyling HUD stile MK8: doppio slot circolare alto-sx, monete `00`–`10` (oro a 10) + giri basso-sx, posizione grande con animazione pop basso-dx, minimappa verticale destra-centro, alert circolare rosso con freccia basso-centro, linee velocità radiali ai bordi.
 
-## Demo Live
-- https://alessiopuliani1728.github.io/apexkart/ (auto-deploy GitHub Pages su `main`).
+## Prossimo Step
+- **SPRINT 2 (in attesa di ok):** Doppio slot attivo con Casse Doppie, 5 nuovi oggetti (Super Clacson, Inchiostro, Bomba, Moneta Oggetto, Tripli orbitanti) e ostacoli dinamici in pista.

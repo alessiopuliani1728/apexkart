@@ -112,7 +112,7 @@ export class TrackBuilder {
     const padTex = createBoostPadTexture();
     boostTextures.push(padTex);
     group.add(this.buildBoostPads(trackMath, padTex));
-    group.add(this.buildRamps(trackMath));
+    group.add(this.buildRamps(trackMath, boostTextures));
     group.add(this.buildObstacles(trackMath));
     group.add(this.buildScenery(trackMath));
 
@@ -297,10 +297,43 @@ export class TrackBuilder {
     return pads;
   }
 
-  private static buildRamps(tm: TrackMath): THREE.Group {
+  private static createGliderPadTexture(): THREE.CanvasTexture {
+    const canvas = document.createElement('canvas');
+    canvas.width = 128;
+    canvas.height = 256;
+    const ctx = canvas.getContext('2d')!;
+    const grad = ctx.createLinearGradient(0, 0, 0, 256);
+    grad.addColorStop(0, '#0284c7');
+    grad.addColorStop(0.5, '#06b6d4');
+    grad.addColorStop(1, '#38bdf8');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 128, 256);
+
+    ctx.strokeStyle = '#e0f2fe';
+    ctx.lineWidth = 14;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    for (let y = 55; y <= 215; y += 80) {
+      ctx.beginPath();
+      ctx.moveTo(20, y + 30);
+      ctx.lineTo(64, y - 18);
+      ctx.lineTo(108, y + 30);
+      ctx.stroke();
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    return tex;
+  }
+
+  private static buildRamps(tm: TrackMath, boostTextures: THREE.CanvasTexture[]): THREE.Group {
     const group = new THREE.Group();
-    const rampMat = new THREE.MeshLambertMaterial({ color: 0xfacc15, emissive: 0xa16207 });
-    const edgeMat = new THREE.MeshBasicMaterial({ color: 0xf43f5e });
+    const trickMat = new THREE.MeshLambertMaterial({ color: 0xfacc15, emissive: 0xa16207 });
+    const trickEdgeMat = new THREE.MeshBasicMaterial({ color: 0xf43f5e });
+    const gliderTex = this.createGliderPadTexture();
+    boostTextures.push(gliderTex);
+    const gliderMat = new THREE.MeshBasicMaterial({ map: gliderTex });
+    const gliderEdgeMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
 
     for (const def of tm.def.ramps) {
       const s = tm.getSampleAtT(def.t);
@@ -309,12 +342,18 @@ export class TrackBuilder {
       ramp.position.copy(pos);
       ramp.rotation.y = Math.atan2(-s.tangent.x, -s.tangent.z);
 
-      const deck = new THREE.Mesh(new THREE.BoxGeometry(def.width, 0.35, def.length), rampMat);
-      deck.position.set(0, 0.9, 0);
-      deck.rotation.x = 0.22; // Sloped upward along -Z forward direction
+      const deck = new THREE.Mesh(
+        new THREE.BoxGeometry(def.width, 0.38, def.length),
+        def.isGlider ? gliderMat : trickMat,
+      );
+      deck.position.set(0, 0.95, 0);
+      deck.rotation.x = def.isGlider ? 0.26 : 0.22;
 
-      const lip = new THREE.Mesh(new THREE.BoxGeometry(def.width + 0.3, 0.25, 0.5), edgeMat);
-      lip.position.set(0, 2.0, -def.length * 0.48);
+      const lip = new THREE.Mesh(
+        new THREE.BoxGeometry(def.width + 0.35, 0.28, 0.55),
+        def.isGlider ? gliderEdgeMat : trickEdgeMat,
+      );
+      lip.position.set(0, def.isGlider ? 2.25 : 2.0, -def.length * 0.48);
 
       ramp.add(deck, lip);
       group.add(ramp);

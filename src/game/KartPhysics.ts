@@ -33,9 +33,13 @@ export interface KartState {
   hopVelY: number;
   landingSquash: number; // 0..1 spring compression on landing
   airborneFromRamp: boolean;
+  gliding: boolean;
+  gliderPitch: number; // visual & flight pitch angle while gliding
   trickWindowTimer: number;
   trickPerformed: boolean;
   trickSpin: number;
+  trickRingTimer: number; // radial rainbow ring duration on Trick Boost
+  trickJustTriggered: boolean;
   driftDir: -1 | 0 | 1;
   driftCharge: number; // MK8D units (0..480+)
   driftLevel: 0 | 1 | 2 | 3;
@@ -108,9 +112,13 @@ export class KartPhysics {
       hopVelY: 0,
       landingSquash: 0,
       airborneFromRamp: false,
+      gliding: false,
+      gliderPitch: 0,
       trickWindowTimer: 0,
       trickPerformed: false,
       trickSpin: 0,
+      trickRingTimer: 0,
+      trickJustTriggered: false,
       driftDir: 0,
       driftCharge: 0,
       driftLevel: 0,
@@ -167,9 +175,13 @@ export class KartPhysics {
     s.hopVelY = 0;
     s.landingSquash = 0;
     s.airborneFromRamp = false;
+    s.gliding = false;
+    s.gliderPitch = 0;
     s.trickWindowTimer = 0;
     s.trickPerformed = false;
     s.trickSpin = 0;
+    s.trickRingTimer = 0;
+    s.trickJustTriggered = false;
     s.driftDir = 0;
     s.driftCharge = 0;
     s.driftLevel = 0;
@@ -267,6 +279,8 @@ export class KartPhysics {
   ): void {
     const s = this.state;
     s.driftLevelJustUp = 0;
+    s.trickJustTriggered = false;
+    s.trickRingTimer = Math.max(0, s.trickRingTimer - dt);
     s.landingSquash = Math.max(0, s.landingSquash - dt * 5.5);
     s.driftSlipTimer = Math.max(0, s.driftSlipTimer - dt);
     s.postDriftTimer = Math.max(0, s.postDriftTimer - dt);
@@ -441,13 +455,22 @@ export class KartPhysics {
       this.boostPadCooldown = 0.5;
     }
 
-    // Trick Ramp takeoff
-    if (q.rampLaunchVelY > 0 && s.hopY <= 0.05 && s.speed > 12) {
+    // Trick Ramp & Blue Glider Pad takeoff
+    if (q.rampLaunchVelY > 0 && s.hopY <= 0.08 && s.speed > 12) {
       s.hopVelY = q.rampLaunchVelY;
       s.airborneFromRamp = true;
+      s.gliding = q.isGliderRamp;
+      s.gliderPitch = 0;
       s.trickWindowTimer = 0.45;
       s.trickPerformed = input.driftHeld || input.driftPressed;
       s.trickSpin = 0;
+      if (s.trickPerformed) {
+        s.trickRingTimer = 0.55;
+        s.trickJustTriggered = true;
+      }
+      if (q.isGliderRamp) {
+        this.applyBoost(0.75, 1.22, 'pad');
+      }
     }
 
     // Fixed track obstacles (e.g. Canyon boulders)
@@ -597,6 +620,8 @@ export class KartPhysics {
       s.trickWindowTimer = Math.max(0, s.trickWindowTimer - dt);
       if (input.driftPressed && s.airborneFromRamp && !s.trickPerformed) {
         s.trickPerformed = true;
+        s.trickRingTimer = 0.55;
+        s.trickJustTriggered = true;
       }
     }
 
@@ -612,19 +637,29 @@ export class KartPhysics {
 
     if (s.hopY > 0 || s.hopVelY > 0) {
       s.hopY += s.hopVelY * dt;
-      const grav = s.airborneFromRamp ? RAMP_GRAVITY : GRAVITY;
-      s.hopVelY -= grav * dt;
+      if (s.gliding) {
+        // Glider mode: stick up (pitch < 0) dives faster; stick down (pitch > 0) pulls up & extends glide
+        const glideGrav = 6.2 - input.pitch * 3.2; // 3.0 (pull up) .. 9.4 (dive)
+        s.hopVelY -= glideGrav * dt;
+        s.hopVelY = THREE.MathUtils.clamp(s.hopVelY, -10.5, 14.5);
+        s.gliderPitch = THREE.MathUtils.lerp(s.gliderPitch, input.pitch * 0.32, dt * 8);
+      } else {
+        const grav = s.airborneFromRamp ? RAMP_GRAVITY : GRAVITY;
+        s.hopVelY -= grav * dt;
+      }
       if (s.airborneFromRamp && s.trickPerformed) {
         s.trickSpin = Math.min(Math.PI * 2, s.trickSpin + dt * 11.5);
       }
       if (s.hopY <= 0) {
         s.hopY = 0;
         s.hopVelY = 0;
-        s.landingSquash = s.airborneFromRamp ? 1.0 : 0.65;
+        s.landingSquash = s.gliding || s.airborneFromRamp ? 1.0 : 0.65;
         if (s.airborneFromRamp && s.trickPerformed) {
           this.applyBoost(0.7, 1.28, 'trick');
         }
         s.airborneFromRamp = false;
+        s.gliding = false;
+        s.gliderPitch = 0;
         s.trickWindowTimer = 0;
         s.trickPerformed = false;
         s.trickSpin = 0;

@@ -162,6 +162,17 @@ export class SoundEngine {
     this.playTone(220, 0.09, 'sine', 0.2, 420);
   }
 
+  public playTrickCheer(): void {
+    [587, 784, 1175].forEach((f, i) => {
+      setTimeout(() => this.playTone(f, 0.12, 'triangle', 0.24, f * 1.15), i * 55);
+    });
+  }
+
+  public playGliderOpen(): void {
+    this.playTone(340, 0.24, 'sine', 0.22, 680);
+    setTimeout(() => this.playTone(520, 0.2, 'triangle', 0.16, 780), 60);
+  }
+
   public playDriftTier(level: 1 | 2 | 3): void {
     const freqs = [0, 660, 880, 1175];
     this.playTone(freqs[level], 0.14, 'triangle', 0.22, freqs[level] * 1.12);

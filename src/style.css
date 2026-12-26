@@ -666,3 +666,173 @@ canvas {
   font-variant-numeric: tabular-nums;
   margin: 10px 0;
 }
+
+/* === Sprint 1 MK8-Style HUD Restyle & Radial Speed Lines === */
+.slipstream-lines {
+  background:
+    repeating-conic-gradient(
+      from 0deg at 50% 50%,
+      rgba(224, 242, 254, 0.22) 0deg 2deg,
+      transparent 2deg 14deg
+    ),
+    radial-gradient(circle at center, transparent 48%, rgba(56, 189, 248, 0.34) 100%);
+  -webkit-mask-image: radial-gradient(circle at center, transparent 46%, #000 84%);
+  mask-image: radial-gradient(circle at center, transparent 46%, #000 84%);
+}
+
+.mk8-item-cluster {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-left: 24px;
+  padding-top: 10px;
+}
+
+.item-circle {
+  border-radius: 50%;
+  background: rgba(12, 20, 34, 0.72);
+  border: 3px solid rgba(255, 255, 255, 0.36);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(4px);
+}
+
+.item-circle.reserve {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 44px;
+  height: 44px;
+  font-size: 20px;
+  color: rgba(255, 255, 255, 0.4);
+  z-index: 2;
+}
+
+.item-circle.active {
+  position: relative;
+  width: 82px;
+  height: 82px;
+  font-size: 34px;
+  font-weight: 900;
+  transition: border-color 0.12s ease, transform 0.12s ease;
+}
+
+.item-circle.active.spinning {
+  animation: roulette-pulse 0.16s infinite alternate;
+}
+
+.minimap-wrap.vertical {
+  bottom: auto;
+  left: auto;
+  right: 16px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 118px;
+  height: 196px;
+  background: rgba(12, 20, 34, 0.36);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 16px;
+  backdrop-filter: blur(2px);
+}
+
+.hud-bottom-left {
+  position: absolute;
+  bottom: 18px;
+  left: 18px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.mk8-pill {
+  padding: 8px 16px;
+  border-radius: 999px;
+  background: rgba(12, 20, 34, 0.76);
+  border: 2px solid rgba(255, 255, 255, 0.2);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+}
+
+.mk8-num {
+  font-size: 26px;
+  font-weight: 900;
+  line-height: 1;
+}
+
+.coin-pill.max-coins {
+  border-color: #facc15;
+  background: rgba(161, 98, 7, 0.55);
+  box-shadow: 0 0 18px rgba(250, 204, 21, 0.65);
+}
+
+.coin-pill.max-coins .mk8-num {
+  color: #fef08a;
+}
+
+.flag-icon {
+  font-size: 22px;
+  color: #f8fafc;
+}
+
+.rank-badge.mk8-rank {
+  padding: 10px 18px;
+  border-radius: 16px;
+  border-width: 3px;
+  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.5);
+}
+
+.rank-badge.mk8-rank .rank-num {
+  font-size: 56px;
+  font-style: italic;
+}
+
+.rank-badge.mk8-rank.pop {
+  animation: rank-pop 0.34s cubic-bezier(0.22, 1.4, 0.36, 1);
+}
+
+@keyframes rank-pop {
+  0% { transform: scale(1); }
+  45% { transform: scale(1.26); }
+  100% { transform: scale(1); }
+}
+
+.threat-circle {
+  position: absolute;
+  bottom: 22px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 68px;
+  height: 68px;
+  border-radius: 50%;
+  background: rgba(220, 38, 38, 0.92);
+  border: 3px solid #fecaca;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 0 24px rgba(239, 68, 68, 0.8);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.threat-circle.visible {
+  opacity: 1;
+  animation: blink-alert 0.28s infinite alternate;
+}
+
+.threat-ico {
+  font-size: 26px;
+  font-weight: 900;
+  line-height: 1;
+}
+
+.threat-arrow {
+  font-size: 14px;
+  line-height: 1;
+  margin-top: 2px;
+}

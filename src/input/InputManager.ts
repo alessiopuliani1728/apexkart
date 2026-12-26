@@ -2,6 +2,7 @@ export type InputSource = 'gamepad' | 'keyboard';
 
 export interface InputState {
   steer: number; // -1 (left) to +1 (right)
+  pitch: number; // -1 (stick up / dive) to +1 (stick down / pull up) for glider
   accelerate: number; // 0 to 1
   brake: number; // 0 to 1
   driftHeld: boolean;
@@ -128,6 +129,7 @@ export class InputManager {
 
     // Gamepad Standard Mapping (Xbox / PlayStation / USB)
     let gpSteer = 0;
+    let gpPitch = 0;
     let gpAccel = 0;
     let gpBrake = 0;
     let gpDrift = false;
@@ -148,6 +150,8 @@ export class InputManager {
       const dpadRight = this.btnDown(gp, 15);
       const dpadSteer = (dpadRight ? 1 : 0) - (dpadLeft ? 1 : 0);
       gpSteer = Math.abs(stickX) > 0 ? stickX : dpadSteer;
+      const dpadPitch = (this.btnDown(gp, 13) ? 1 : 0) - (this.btnDown(gp, 12) ? 1 : 0);
+      gpPitch = Math.abs(stickY) > 0 ? stickY : dpadPitch;
 
       // RT/R2 (btn 7) analog accelerate
       gpAccel = this.btnVal(gp, 7);
@@ -204,8 +208,12 @@ export class InputManager {
           ? 1
           : 0;
 
+    const kbPitch = (this.keys.has('KeyS') || this.keys.has('ArrowDown') ? 1 : 0) - (this.keys.has('KeyQ') || this.keys.has('KeyF') ? 1 : 0);
+    const pitch = Math.abs(gpPitch) > 0.01 ? gpPitch : kbPitch;
+
     const state: InputState = {
       steer,
+      pitch,
       accelerate,
       brake,
       driftHeld,

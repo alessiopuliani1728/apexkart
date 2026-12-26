@@ -23,6 +23,7 @@ export interface RampDef {
   length: number;
   width: number;
   launchVelY: number;
+  isGlider?: boolean; // Blue Glider Pad (opens hang glider)
 }
 
 export interface ObstacleDef {
@@ -93,7 +94,9 @@ export const CIRCUITO_SOLARE: TrackDefinition = {
     { t: 0.24, lateralOffset: -2.5, length: 11, width: 4.5 },
     { t: 0.63, lateralOffset: 2.0, length: 11, width: 4.5 },
   ],
-  ramps: [],
+  ramps: [
+    { t: 0.44, lateralOffset: 0, length: 10, width: 7.5, launchVelY: 13.5, isGlider: true },
+  ],
   obstacles: [],
 };
 
@@ -103,7 +106,7 @@ export const CANYON_POLVERE: TrackDefinition = {
   name: 'Canyon Polvere',
   difficulty: 'Media',
   environment: 'canyon',
-  description: 'Curve sopraelevate al tramonto, saliscendi, 2 rampe Trick e massi fissi.',
+  description: 'Curve sopraelevate al tramonto, saliscendi, rampe Trick, Rampa Blu Glider e massi fissi.',
   offroadMargin: 24,
   theme: {
     skyColor: 0xf97316,
@@ -132,7 +135,7 @@ export const CANYON_POLVERE: TrackDefinition = {
   ],
   ramps: [
     { t: 0.17, lateralOffset: 0, length: 10, width: 7.5, launchVelY: 13.5 },
-    { t: 0.74, lateralOffset: 0, length: 10, width: 7.5, launchVelY: 13.5 },
+    { t: 0.74, lateralOffset: 0, length: 11, width: 8.0, launchVelY: 14.5, isGlider: true },
   ],
   obstacles: [
     { t: 0.42, lateralOffset: -4.8, radius: 2.3 },
@@ -147,7 +150,7 @@ export const NEON_DOCKS: TrackDefinition = {
   name: 'Neon Docks',
   difficulty: 'Medio-Difficile',
   environment: 'neon',
-  description: 'Molo cyberpunk notturno: tornanti da drift, ponte senza barriere e 3 boost finali.',
+  description: 'Molo cyberpunk notturno: tornanti da drift, Rampa Blu sul ponte aperto e 3 boost finali.',
   offroadMargin: 12,
   theme: {
     skyColor: 0x090d1f,
@@ -165,24 +168,20 @@ export const NEON_DOCKS: TrackDefinition = {
     { x: 0, y: 2.5, z: -55, width: 17, banking: 0, guardrailLeft: true, guardrailRight: true },
     { x: 55, y: 2.5, z: -115, width: 16, banking: -0.04, guardrailLeft: true, guardrailRight: true },
     { x: 135, y: 2.5, z: -115, width: 16, banking: 0, guardrailLeft: true, guardrailRight: true },
-    // 180 hairpin
     { x: 175, y: 2.5, z: -60, width: 17, banking: -0.05, guardrailLeft: true, guardrailRight: true },
     { x: 125, y: 2.5, z: -10, width: 16, banking: 0, guardrailLeft: true, guardrailRight: true },
-    // Narrow open bridge without guardrails (water fall risk!)
     { x: 135, y: 4.2, z: 65, width: 12.5, banking: 0, guardrailLeft: false, guardrailRight: false },
     { x: 145, y: 4.2, z: 135, width: 12.5, banking: 0, guardrailLeft: false, guardrailRight: false },
-    // 90 deg turn onto final straight
     { x: 75, y: 2.5, z: 165, width: 17, banking: -0.04, guardrailLeft: true, guardrailRight: true },
     { x: 8, y: 2.5, z: 135, width: 17, banking: 0, guardrailLeft: true, guardrailRight: true },
   ],
   boostPads: [
-    // Chain of 3 boost pads on the final straight
     { t: 0.90, lateralOffset: 0, length: 10, width: 4.8 },
     { t: 0.94, lateralOffset: 0, length: 10, width: 4.8 },
     { t: 0.98, lateralOffset: 0, length: 10, width: 4.8 },
   ],
   ramps: [
-    { t: 0.54, lateralOffset: 0, length: 9, width: 6.5, launchVelY: 12.5 },
+    { t: 0.54, lateralOffset: 0, length: 10, width: 7.2, launchVelY: 13.5, isGlider: true },
   ],
   obstacles: [],
 };
@@ -193,7 +192,7 @@ export const SKYWAY_APEX: TrackDefinition = {
   name: 'Skyway Apex',
   difficulty: 'Difficile',
   environment: 'skyway',
-  description: 'Autostrada sospesa tra stelle e nuvole: spirale discendente, metà senza barriere e corsia rischio/ricompensa.',
+  description: 'Autostrada sospesa tra stelle e nuvole: Rampa Blu Glider, spirale discendente e corsia rischio/ricompensa.',
   offroadMargin: 10,
   theme: {
     skyColor: 0x0b1026,
@@ -210,13 +209,10 @@ export const SKYWAY_APEX: TrackDefinition = {
   controlPoints: [
     { x: 0, y: 12, z: 55, width: 17, banking: 0, guardrailLeft: true, guardrailRight: true },
     { x: 0, y: 16, z: -45, width: 17, banking: 0, guardrailLeft: true, guardrailRight: true },
-    // Climb & high open ridge (no guardrails)
     { x: 55, y: 24, z: -125, width: 15, banking: -0.08, guardrailLeft: false, guardrailRight: false },
     { x: 145, y: 26, z: -135, width: 15, banking: -0.08, guardrailLeft: false, guardrailRight: false },
-    // Descending spiral curve (no guardrails on outside)
     { x: 210, y: 18, z: -70, width: 16, banking: -0.12, guardrailLeft: false, guardrailRight: false },
     { x: 195, y: 10, z: 15, width: 16, banking: -0.10, guardrailLeft: false, guardrailRight: false },
-    // Strategic split wide section (safe left lane vs narrow risky right edge with 2 boost pads)
     { x: 150, y: 6, z: 105, width: 24, banking: 0, guardrailLeft: true, guardrailRight: false },
     { x: 95, y: 8, z: 165, width: 24, banking: -0.05, guardrailLeft: true, guardrailRight: false },
     { x: 22, y: 11, z: 130, width: 17, banking: -0.04, guardrailLeft: true, guardrailRight: true },
@@ -226,7 +222,7 @@ export const SKYWAY_APEX: TrackDefinition = {
     { t: 0.75, lateralOffset: 7.5, length: 11, width: 4.5 },
   ],
   ramps: [
-    { t: 0.14, lateralOffset: 0, length: 10, width: 7.0, launchVelY: 14.5 },
+    { t: 0.14, lateralOffset: 0, length: 11, width: 7.8, launchVelY: 14.5, isGlider: true },
     { t: 0.86, lateralOffset: 0, length: 10, width: 7.0, launchVelY: 13.5 },
   ],
   obstacles: [],

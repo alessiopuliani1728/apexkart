@@ -23,6 +23,9 @@ export class KartMesh {
   private readonly flameRight: THREE.Mesh;
   private readonly sparkGlowLeft: THREE.Mesh;
   private readonly sparkGlowRight: THREE.Mesh;
+  private readonly gliderGroup = new THREE.Group();
+  private readonly trickRing: THREE.Mesh;
+  private gliderOpen = 0;
   private wheelSpin = 0;
 
   constructor(palette: KartPalette = DEFAULT_PALETTE) {
@@ -65,6 +68,39 @@ export class KartMesh {
       strut.position.set(side, 0.9, 1.12);
       this.bodyGroup.add(strut);
     }
+
+    // Procedural Hang Glider (pops open above chassis on Blue Glider Pads)
+    this.gliderGroup.position.set(0, 2.35, 0.35);
+    this.gliderGroup.scale.setScalar(0.001);
+    this.gliderGroup.visible = false;
+    const wingMat = new THREE.MeshLambertMaterial({ color: palette.primary, side: THREE.DoubleSide });
+    const wingAccentMat = new THREE.MeshLambertMaterial({ color: 0x38bdf8, side: THREE.DoubleSide });
+    const leftWing = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.08, 1.65), wingMat);
+    leftWing.position.set(-1.05, 0.05, 0);
+    leftWing.rotation.z = 0.12;
+    leftWing.rotation.y = 0.18;
+    const rightWing = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.08, 1.65), wingMat);
+    rightWing.position.set(1.05, 0.05, 0);
+    rightWing.rotation.z = -0.12;
+    rightWing.rotation.y = -0.18;
+    const centerPanel = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.1, 1.85), wingAccentMat);
+    const poleL = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 1.5, 6), darkMat);
+    poleL.position.set(-0.45, -0.72, 0.1);
+    poleL.rotation.z = 0.22;
+    const poleR = poleL.clone();
+    poleR.position.x = 0.45;
+    poleR.rotation.z = -0.22;
+    this.gliderGroup.add(leftWing, rightWing, centerPanel, poleL, poleR);
+    this.bodyGroup.add(this.gliderGroup);
+
+    // Radial Rainbow Trick Ring (expands on Trick Boost)
+    this.trickRing = new THREE.Mesh(
+      new THREE.TorusGeometry(1.3, 0.14, 8, 24),
+      new THREE.MeshBasicMaterial({ color: 0xfacc15, transparent: true, opacity: 0.9 }),
+    );
+    this.trickRing.position.set(0, 1.0, 0);
+    this.trickRing.visible = false;
+    this.bodyGroup.add(this.trickRing);
 
     // Dual exhaust pipes + boost flames
     const pipeGeo = new THREE.CylinderGeometry(0.11, 0.13, 0.55, 8);
@@ -167,13 +203,40 @@ export class KartMesh {
       this.bodyGroup.rotation.y = state.visualYawOffset;
     }
 
-    // Airborne Trick flip OR subtle MK8D hop/boost nose pitch
+    // Airborne Trick flip OR glider pitch OR subtle MK8D hop/boost nose pitch
     if (state.trickSpin > 0.01) {
       this.bodyGroup.rotation.x = state.trickSpin;
     } else {
-      const targetPitch =
-        state.hopY > 0.02 ? 0.14 : state.boostTimer > 0 ? 0.075 : 0;
+      const targetPitch = state.gliding
+        ? state.gliderPitch
+        : state.hopY > 0.02
+          ? 0.14
+          : state.boostTimer > 0
+            ? 0.085
+            : 0;
       this.bodyGroup.rotation.x = THREE.MathUtils.lerp(this.bodyGroup.rotation.x, targetPitch, dt * 14);
+    }
+
+    // Smooth Glider wing open/close animation
+    const targetGlider = state.gliding ? 1 : 0;
+    this.gliderOpen = THREE.MathUtils.lerp(this.gliderOpen, targetGlider, Math.min(1, dt * 12));
+    this.gliderGroup.visible = this.gliderOpen > 0.04;
+    if (this.gliderGroup.visible) {
+      this.gliderGroup.scale.setScalar(this.gliderOpen);
+      this.gliderGroup.rotation.z = -state.steerVisual * 0.28;
+    }
+
+    // Radial Rainbow Trick Ring expansion & color cycle
+    if (state.trickRingTimer > 0) {
+      this.trickRing.visible = true;
+      const p = 1 - state.trickRingTimer / 0.55;
+      this.trickRing.scale.setScalar(0.6 + p * 2.4);
+      this.trickRing.rotation.z += dt * 12;
+      const mat = this.trickRing.material as THREE.MeshBasicMaterial;
+      mat.color.setHSL((p * 1.4) % 1, 1, 0.58);
+      mat.opacity = Math.max(0, (1 - p) * 0.95);
+    } else {
+      this.trickRing.visible = false;
     }
 
     // EMP shrink scale (0.65x) + subtle suspension squash on hop/ramp landing
@@ -196,11 +259,13 @@ export class KartMesh {
       }
     });
 
-    // Dynamic body roll (deeper lean while drifting)
-    const driftRoll = state.driftDir !== 0 ? -state.driftDir * 0.11 : 0;
-    const targetRoll = -state.steerVisual * 0.08 + driftRoll;
+    // Dynamic body & driver lean into turns (stronger in drift and gliding)
+    const driftRoll = state.driftDir !== 0 ? -state.driftDir * 0.16 : 0;
+    const glideRoll = state.gliding ? -state.steerVisual * 0.22 : 0;
+    const targetRoll = -state.steerVisual * 0.1 + driftRoll + glideRoll;
     this.bodyGroup.rotation.z = THREE.MathUtils.lerp(this.bodyGroup.rotation.z, targetRoll, dt * 12);
-    this.driverHead.rotation.y = -state.steerVisual * 0.42;
+    this.driverHead.rotation.y = -state.steerVisual * 0.48;
+    this.driverHead.rotation.z = -state.steerVisual * 0.22;
 
     if (state.stallTimer > 0) {
       this.bodyGroup.position.x = (Math.random() - 0.5) * 0.1;
@@ -208,21 +273,21 @@ export class KartMesh {
       this.bodyGroup.position.x = 0;
     }
 
-    // Rear tire glowing charge orbs during drift (level 1 Blue, 2 Orange, 3 Purple/Pink)
+    // Rear tire glowing charge orbs during drift (level 1 Blue, 2 Orange, 3 Intense Purple/Magenta)
     const showGlow = state.driftDir !== 0 && state.driftLevel > 0 && state.respawnTimer <= 0;
     this.sparkGlowLeft.visible = showGlow;
     this.sparkGlowRight.visible = showGlow;
     if (showGlow) {
-      const colors = [0xffffff, 0x38bdf8, 0xf97316, 0xe879f9];
-      const baseScales = [0.5, 0.9, 1.25, 1.65];
+      const colors = [0xffffff, 0x38bdf8, 0xf97316, 0xd946ef];
+      const baseScales = [0.5, 1.05, 1.45, 1.95];
       const col = colors[state.driftLevel];
-      const pulse = baseScales[state.driftLevel] * (0.85 + Math.random() * 0.4);
+      const pulse = baseScales[state.driftLevel] * (0.85 + Math.random() * 0.45);
       (this.sparkGlowLeft.material as THREE.MeshBasicMaterial).color.setHex(col);
       (this.sparkGlowRight.material as THREE.MeshBasicMaterial).color.setHex(col);
       this.sparkGlowLeft.scale.setScalar(pulse);
       this.sparkGlowRight.scale.setScalar(pulse);
-      this.sparkGlowLeft.rotation.y += dt * 16;
-      this.sparkGlowRight.rotation.y -= dt * 16;
+      this.sparkGlowLeft.rotation.y += dt * 18;
+      this.sparkGlowRight.rotation.y -= dt * 18;
     }
 
     // Steer front wheels and spin all wheels

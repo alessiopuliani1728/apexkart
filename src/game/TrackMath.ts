@@ -32,7 +32,8 @@ export interface SurfaceQuery {
   guardrailHit: -1 | 0 | 1; // -1 left wall, +1 right wall
   guardrailLimit: number;
   isOnBoostPad: boolean;
-  rampLaunchVelY: number; // >0 if on a Trick Ramp
+  rampLaunchVelY: number; // >0 if on a Trick or Glider Ramp
+  isGliderRamp: boolean;
 }
 
 const WORLD_UP = new THREE.Vector3(0, 1, 0);
@@ -181,7 +182,7 @@ export class TrackMath {
     }
 
     const isOnBoostPad = this.checkBoostPads(sample.t, lateralOffset);
-    const rampLaunchVelY = this.checkRamps(sample.t, lateralOffset);
+    const rampHit = this.checkRamps(sample.t, lateralOffset);
 
     return {
       sampleIndex: bestIdx,
@@ -193,7 +194,8 @@ export class TrackMath {
       guardrailHit,
       guardrailLimit,
       isOnBoostPad,
-      rampLaunchVelY,
+      rampLaunchVelY: rampHit.launchVelY,
+      isGliderRamp: rampHit.isGlider,
     };
   }
 
@@ -211,7 +213,7 @@ export class TrackMath {
     return false;
   }
 
-  private checkRamps(t: number, lateralOffset: number): number {
+  private checkRamps(t: number, lateralOffset: number): { launchVelY: number; isGlider: boolean } {
     const ramps: RampDef[] = this.def.ramps;
     for (let i = 0; i < ramps.length; i++) {
       const r = ramps[i];
@@ -219,9 +221,9 @@ export class TrackMath {
       if (dt > 0.5) dt = 1 - dt;
       const alongDist = dt * this.totalLength;
       if (alongDist <= r.length * 0.5 && Math.abs(lateralOffset - r.lateralOffset) <= r.width * 0.55) {
-        return r.launchVelY;
+        return { launchVelY: r.launchVelY, isGlider: Boolean(r.isGlider) };
       }
     }
-    return 0;
+    return { launchVelY: 0, isGlider: false };
   }
 }

@@ -207,9 +207,9 @@ export class SceneManager {
 
     // Subtle outward shift during drift so the sliding kart & rear sparks are framed cleanly
     const driftShift = !lookBack && state.driftDir !== 0 ? -state.driftDir * 1.15 : 0;
-    const boostPull = state.boostTimer > 0 || state.starTimer > 0 ? 1.4 : 0;
-    const followDist = 8.2 + boostPull;
-    const followHeight = 3.75;
+    const boostPull = state.boostTimer > 0 || state.starTimer > 0 ? 1.5 : 0;
+    const followDist = lookBack ? 6.8 : 8.2 + boostPull + (state.gliding ? 1.4 : 0);
+    const followHeight = lookBack ? 2.45 : 3.75 + (state.gliding ? 1.35 : 0);
 
     const desiredPos = new THREE.Vector3(
       state.position.x + sin * followDist * dirSign + rightX * driftShift,
@@ -218,9 +218,9 @@ export class SceneManager {
     );
 
     const desiredLook = new THREE.Vector3(
-      state.position.x - sin * 6.5 * dirSign,
-      state.position.y + 1.45,
-      state.position.z - cos * 6.5 * dirSign,
+      state.position.x - sin * (lookBack ? -1.2 : 6.5) * dirSign,
+      state.position.y + (lookBack ? 1.35 : 1.45),
+      state.position.z - cos * (lookBack ? -1.2 : 6.5) * dirSign,
     );
 
     if (!this.initializedCamera || lookBack) {
@@ -247,9 +247,15 @@ export class SceneManager {
 
     this.camera.lookAt(this.camLook);
 
-    // Dynamic FOV during boost (wider kick on Ultra Mini-Turbo)
+    // Dynamic FOV during boost & glider dive
     const targetFov =
-      state.boostKind === 'mini3' ? 80 : state.boostTimer > 0 || state.starTimer > 0 ? BOOST_FOV : BASE_FOV;
+      state.boostKind === 'mini3'
+        ? 82
+        : state.boostTimer > 0 || state.starTimer > 0
+          ? BOOST_FOV
+          : state.gliding
+            ? 72
+            : BASE_FOV;
     if (Math.abs(this.camera.fov - targetFov) > 0.05) {
       this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, targetFov, 1 - Math.exp(-7.5 * dt));
       this.camera.updateProjectionMatrix();

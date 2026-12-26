@@ -73,6 +73,7 @@ let prevEmpFlash = 0;
 let prevRoulette = 0;
 let prevCharges = 0;
 let prevLap = 1;
+let prevGliding = false;
 
 function clearWorld(): void {
   while (worldGroup.children.length > 0) {
@@ -344,6 +345,9 @@ function stepFixed(dt: number): void {
   const pst = playerRacer.physics.state;
   const pSlot = itemSystem.slots.get(playerRacer.id);
   if (pst.driftLevelJustUp !== 0) sound.playDriftTier(pst.driftLevelJustUp);
+  if (pst.trickJustTriggered) sound.playTrickCheer();
+  if (pst.gliding && !prevGliding) sound.playGliderOpen();
+  prevGliding = pst.gliding;
   if (pst.boostTimer > prevBoostTimer + 0.1) sound.playBoost(pst.boostKind === 'mini3' || pst.boostKind === 'nitro' || pst.boostKind === 'rocket');
   if (pst.coins > prevCoins) sound.playCoin();
   if (pst.spinoutTimer > prevSpinout + 0.1) sound.playHit();

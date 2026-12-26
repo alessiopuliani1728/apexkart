@@ -119,6 +119,22 @@ export class RaceManager {
         this.coins.push({ mesh, position: pos, active: true, respawnTimer: 0 });
       }
     }
+    // Place suspended aerial Volt-Coins in an arc after each Blue Glider Pad
+    for (const ramp of trackMath.def.ramps) {
+      if (!ramp.isGlider) continue;
+      for (let i = 1; i <= 4; i++) {
+        const t = (ramp.t + i * 0.014) % 1;
+        const s = trackMath.getSampleAtT(t);
+        const arcH = Math.sin((i / 5) * Math.PI) * 9.5 + 3.5;
+        const pos = s.position.clone().addScaledVector(s.right, ramp.lateralOffset);
+        pos.y += arcH;
+
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.position.copy(pos);
+        this.coinGroup.add(mesh);
+        this.coins.push({ mesh, position: pos, active: true, respawnTimer: 0 });
+      }
+    }
   }
 
   public step(dt: number, trackMath: TrackMath, isRacing: boolean): void {
@@ -149,13 +165,14 @@ export class RaceManager {
       const r = this.racers[i];
       const st = r.physics.state;
 
-      // Coin pickup check
+      // Coin pickup check (3D so aerial glider coins require flying through them!)
       for (let j = 0; j < this.coins.length; j++) {
         const c = this.coins[j];
         if (!c.active) continue;
         const dx = st.position.x - c.position.x;
+        const dy = st.position.y + 0.8 - c.position.y;
         const dz = st.position.z - c.position.z;
-        if (dx * dx + dz * dz < 4.2) {
+        if (dx * dx + dy * dy + dz * dz < 6.5) {
           c.active = false;
           c.respawnTimer = COIN_RESPAWN_SEC;
           c.mesh.visible = false;
